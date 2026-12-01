@@ -105,4 +105,10 @@ test()
 - 版本綁定:預建檔須與 `canvas` 之 JavaScript 同版,本套件之 `dependencies` 釘選 `canvas` 之確切版本(目前 `3.2.3`),升版時 `canvas`、`bin/manifest.json` 一起改。已安裝之 `canvas` 版本與清單不同(例如專案以 `overrides` 強制其他版本)時 reject `E_VERSION`。
 - Windows 換版注意:`canvas.node` 與其 dll 被行程載入後無法覆蓋。本套件換版(清單內容不同)後,須先結束所有已載入舊版 `canvas` 之行程(node 服務、pm2、排程等)再呼叫,否則 reject `E_BIN_LOCKED`,訊息寫明被占用之檔與處置;已載入之行程不受影響。
 - 錯誤皆為帶 `code` 之 Error:`E_PLATFORM`、`E_CANVAS_MISSING`(找不到 `canvas` 套件)、`E_VERSION`、`E_BIN_LOCKED`、`E_COPY`(無法寫入 `canvas` 套件資料夾)、`E_CANVAS_LOAD`(放置後載入 `canvas` 失敗),以及取得預建檔時之 `E_OFFLINE_MISSING`、`E_HASH_MISMATCH`、`E_SIZE_MISMATCH`、`E_EXTRACT`、`E_MANIFEST`、`E_ARG`、`E_NETWORK`、`E_HTTP`、`E_TIMEOUT` 等。
-- 其他選項(皆為 `WCanvas(opt)`):`cacheDir`、`mirror`、`offline`、`fetch`、`onProgress`、`onTrace`、`maxAttempts`、`retryDelayMs`、`stallMs`、`totalMs`(轉給 wsemi 之 `fsEnsureBins`),`debug`、`funLog`(非預期之 `opt` 值改用預設,`debug: true` 時警告),詳見 [docs](https://yuda-lyu.github.io/w-canvas/global.html)。
+- 其他選項(皆為 `WCanvas(opt)`):`cacheDir`、`mirror`、`offline`、`fetch`、`onProgress`、`onTrace`、`maxAttempts`、`retryDelayMs`、`stallMs`、`totalMs`(轉給 wsemi 之 `fsEnsureBins`;`cacheDir` 未給〔`undefined`、`null`〕時走環境變數 `W_BIN_CACHE`,再無則預設位置〔套件根之 `bin-cache/`〕,給了即原樣轉傳,`''`、非字串、含 NUL 字元等無效值 reject `E_ARG`,`WCanvas()` 與 `WCanvas.ensureBins()` 相同),`debug`、`funLog`(非預期之 `opt` 值改用預設,`debug: true` 時警告),詳見 [docs](https://yuda-lyu.github.io/w-canvas/global.html)。
+
+## Breaking changes
+
+本版不保留舊版相容:
+
+- `opt.cacheDir: ''`(`WCanvas(opt)` 與 `WCanvas.ensureBins(opt)`)改為拒收:原為預設位置,現 reject `E_ARG`(訊息 `fsEnsureBins: invalid opt.cacheDir: must be a non-empty string`,於入口拒收,不連網、不建快取夾、不改走 `W_BIN_CACHE` 或預設位置)。非字串、含 NUL 字元之 `cacheDir` 原視為未給,現亦 reject `E_ARG`。要用預設位置請不給 `cacheDir`(或給 `undefined`、`null`)。此為 wsemi 1.9.93 起之 `fsEnsureBins` 行為,本套件原樣轉傳。

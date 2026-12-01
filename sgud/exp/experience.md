@@ -2,6 +2,11 @@
 
 本檔為執行工作時特有之累積經驗,留給後續之嘗試、執行與判斷,由agent自行編列、擴充與維護.過長時抽出舊者為`experience_<年月日>.md`,並於本檔註明何時抽出.
 
+## 2026-12-01 `opt.cacheDir: ''` 改依規格拒收(cv806b)
+
+- 同日前一輪曾把 `WCanvas(opt)` 之 `cacheDir: ''` 改為「視為未給、不轉傳」,與 dspec〈輸入參數之檢測機制〉「寫入目標之路徑 opt 給了而無效(含空字串)即拒,會寫入之快取夾亦屬之」衝突,且使 `WCanvas` 與直通 wsemi 之 `WCanvas.ensureBins` 不一致,本輪撤回.轉傳給 wsemi 之鍵,其無效值之處置以 wsemi 與 dspec 為準,本套件不在轉傳迴圈內另做轉換;改轉傳語意前先查 dspec 對該鍵之分類(安全相關、寫入目標等 K3 之例外).
+- 驗「於入口即拒、不連網」:假檔案組之測試以 `offline: false` 呼叫,斷言 fetch 守門之紀錄(`fetched`)與本機假伺服器之請求(`hits`)皆為空、預設位置之 `bin-cache/` 與 `W_BIN_CACHE` 之資料夾皆未建立;修前版本(未拒收)於同一案會向本機假伺服器取得(不連外網),故可安全跑出修前紅.
+
 ## 2026-11-18 離線缺檔訊息改結構欄位(eb1)
 
 - wsemi 1.9.64 起檔案組之 `E_OFFLINE_MISSING` 訊息不帶值(V20,連成員檔名亦不列):原案以訊息驗「應放之組資料夾」「缺之檔名與 sha256」,改驗 `err.missing[0]`——`cachePath`＝組資料夾、`bundle.files[]` 逐成員(與清單比對 path、sha256、size,全部 `missing: true`,`cachePath` 為組資料夾下各成員路徑)、`bundle.archives[0].archive`(壓縮檔之名稱、sha256、大小、網址);未設鏡像時 `mirrorPath` 為 `null`,另以設了空鏡像之假檔案組案驗鏡像位置.真 45 檔案在子行程執行,子行程之 `missing` 投影(`test/tools/childWCanvas.mjs`)原只取頂層欄位,須補 `bundle`.

@@ -252,6 +252,135 @@ describe(`WCanvas (fake bundle)`, function() {
             assert.strict.equal(fs.existsSync(t.pkg.fdRelease), false)
         })
 
+        //setupRec, 建假套件根並把其src/ensureBins.mjs換成只記錄轉傳opt之替身(記錄後即拋E_FWD_STOP, 不取得、不下載、不連網), 用以觀察WCanvas轉傳給wsemi之fsEnsureBins之opt; 回傳{ fwds, call }
+        let setupRec = async(tag) => {
+            seq++
+            let fdPkg = path.join(fdt, `${tag}-${seq}`)
+            let pkg = makeFakePkg(fdPkg, { manifest: fb.manifest })
+            let key = `__wcanvasFwd_${tag}_${seq}`
+            globalThis[key] = []
+            fs.writeFileSync(path.join(pkg.fdPkg, 'src', 'ensureBins.mjs'), [
+                `let rec = globalThis[${JSON.stringify(key)}]`,
+                `export default (opt) => {`,
+                `    rec.push(opt)`,
+                `    throw Object.assign(new Error('stop'), { code: 'E_FWD_STOP' })`,
+                `}`,
+                ``,
+            ].join('\n'))
+            let W = (await import(pathToFileURL(pkg.fpMod).href)).default
+            let fwds = globalThis[key]
+            delete globalThis[key] //替身已於載入時持有同一陣列之參照
+            let call = async(o = {}) => {
+                let err = await catchErr(() => W({ platform: 'win32', arch: 'x64', ...o }))
+                assert.ok(err && err.code === 'E_FWD_STOP', `the recording stub must be reached and stop the flow (no download)`) //固定訊息, 不內插錯誤
+                return fwds[fwds.length - 1]
+            }
+            return { fwds, call }
+        }
+
+        //opt.cacheDir給了即原樣轉傳(''不另做轉換; wsemi之fsEnsureBins對給了而無效之cacheDir回E_ARG, ''屬無效; dspec輸入參數之檢測機制: 寫入目標之路徑opt給了而無效即拒), 規則帳本R-CANVAS-API-01之6
+        it(`should forward opt.cacheDir '' as is to fsEnsureBins (no special case in w-canvas)`, async function() {
+            let t = await setupRec('cacheEmpty')
+            let f = await t.call({ cacheDir: '' })
+            assert.ok(Object.prototype.hasOwnProperty.call(f, 'cacheDir') && f.cacheDir === '', `cacheDir '' must be forwarded as is`)
+            assert.strict.equal(f.names, 'canvas')
+        })
+
+        //opt.cacheDir之其他給法照舊轉傳(undefined、null為未給不轉傳; 有效路徑與其他字串原樣轉傳; 非字串原樣轉傳由wsemi拒, 不在本套件另判)
+        it(`should keep forwarding the other forms of opt.cacheDir unchanged (undefined and null not given, a path and invalid values as is)`, async function() {
+            let t = await setupRec('cacheForm')
+            let has = (f) => Object.prototype.hasOwnProperty.call(f, 'cacheDir')
+            assert.ok(!has(await t.call({})), `cacheDir absent must not be forwarded`)
+            assert.ok(!has(await t.call({ cacheDir: undefined })), `cacheDir undefined must not be forwarded`)
+            assert.ok(!has(await t.call({ cacheDir: null })), `cacheDir null must not be forwarded`)
+            let fd = path.join(fdt, 'some-cache')
+            let f1 = await t.call({ cacheDir: fd })
+            assert.ok(has(f1) && f1.cacheDir === fd, `a path must be forwarded as is`)
+            let f2 = await t.call({ cacheDir: ' ' })
+            assert.ok(has(f2) && f2.cacheDir === ' ', `a blank string must be forwarded as is (checked by fsEnsureBins)`)
+            let f3 = await t.call({ cacheDir: 123 })
+            assert.ok(has(f3) && f3.cacheDir === 123, `a non-string must be forwarded as is (checked by fsEnsureBins)`)
+        })
+
+        //同一轉傳迴圈內各鍵之''一律原樣轉傳: mirror之''為不使用鏡像; cacheDir、maxAttempts、totalMs之''由wsemi檢測
+        it(`should forward '' of every forwarded key as is (mirror '' means no mirror)`, async function() {
+            let t = await setupRec('keysEmpty')
+            let f = await t.call({ cacheDir: '', mirror: '', maxAttempts: '', totalMs: '' })
+            assert.ok(f.cacheDir === '', `cacheDir '' must be forwarded as is`)
+            assert.ok(f.mirror === '', `mirror '' must be forwarded as is`)
+            assert.ok(f.maxAttempts === '', `maxAttempts '' must be forwarded as is`)
+            assert.ok(f.totalMs === '', `totalMs '' must be forwarded as is`)
+        })
+
+        //端對端(真實之fsEnsureBins與本機假伺服器): cacheDir未給(undefined、null)時, 無環境變數用預設位置(套件根之bin-cache/), 有W_BIN_CACHE用其資料夾
+        it(`should reach the default cache location (or W_BIN_CACHE) with opt.cacheDir undefined or null end to end`, async function() {
+            let envOrig = process.env.W_BIN_CACHE
+            try {
+                delete process.env.W_BIN_CACHE
+                let t = await setup('cacheDefault')
+                let C = await t.W({ platform: 'win32', arch: 'x64', cacheDir: undefined, mirror: '', offline: false })
+                assert.strict.equal(C.stub, true)
+                assert.strict.equal(fs.existsSync(path.join(t.pkg.fdPkg, 'bin-cache', fb.bundleId)), true) //預設位置
+
+                let fdEnv = path.join(fdt, 'cacheEnv-dir')
+                process.env.W_BIN_CACHE = fdEnv
+                let t2 = await setup('cacheEnv')
+                let C2 = await t2.W({ platform: 'win32', arch: 'x64', cacheDir: null, mirror: '', offline: false })
+                assert.strict.equal(C2.stub, true)
+                assert.strict.equal(fs.existsSync(path.join(t2.pkg.fdPkg, 'bin-cache')), false) //改走環境變數, 不落預設位置
+                assert.strict.equal(fs.readdirSync(fdEnv).length > 0, true)
+            }
+            finally {
+                if (envOrig === undefined) {
+                    delete process.env.W_BIN_CACHE
+                }
+                else {
+                    process.env.W_BIN_CACHE = envOrig
+                }
+            }
+        })
+
+        //端對端(真實之fsEnsureBins): cacheDir ''給了而無效, WCanvas與WCanvas.ensureBins皆於入口得wsemi之E_ARG(同碼同訊息), 不連網(fetch與假伺服器皆0次)、不建快取夾、不放置; 有無W_BIN_CACHE皆同(不改走環境變數或預設位置), 規則帳本R-CANVAS-API-01之6
+        it(`should reject opt.cacheDir '' with E_ARG of fsEnsureBins at the entrance, the same for WCanvas and WCanvas.ensureBins, with or without W_BIN_CACHE`, async function() {
+            let envOrig = process.env.W_BIN_CACHE
+            try {
+                let fdEnv = path.join(fdt, 'cacheEmptyArg-env')
+                for (let env of [undefined, fdEnv]) {
+                    if (env === undefined) {
+                        delete process.env.W_BIN_CACHE
+                    }
+                    else {
+                        process.env.W_BIN_CACHE = env
+                    }
+                    let t = await setup('cacheEmptyArg')
+                    hits.length = 0
+                    fetched.length = 0
+                    let errW = await catchErr(() => t.W({ platform: 'win32', arch: 'x64', cacheDir: '', mirror: '', offline: false }))
+                    let errE = await catchErr(() => t.W.ensureBins({ cacheDir: '', mirror: '', offline: false }))
+                    for (let [name, err] of [['WCanvas', errW], ['WCanvas.ensureBins', errE]]) {
+                        assert.ok(err !== null, `${name} must reject cacheDir ''`)
+                        assert.strict.equal(err.code, 'E_ARG', `${name}: code`)
+                        assert.strict.equal(err.step, 'argument', `${name}: step`)
+                        assert.ok(err.message.startsWith('fsEnsureBins: invalid opt.cacheDir:'), `${name}: the message must be the opt.cacheDir message of fsEnsureBins`)
+                    }
+                    assert.strict.equal(errW.message, errE.message) //兩入口一致
+                    assert.strict.deepStrictEqual(fetched, []) //入口即拒: 不連網
+                    assert.strict.deepStrictEqual(hits, [])
+                    assert.strict.equal(fs.existsSync(path.join(t.pkg.fdPkg, 'bin-cache')), false) //不改走預設位置
+                    assert.strict.equal(fs.existsSync(fdEnv), false) //不改走環境變數
+                    assert.strict.equal(fs.existsSync(t.pkg.fdRelease), false) //不放置
+                }
+            }
+            finally {
+                if (envOrig === undefined) {
+                    delete process.env.W_BIN_CACHE
+                }
+                else {
+                    process.env.W_BIN_CACHE = envOrig
+                }
+            }
+        })
+
     })
 
     describe(`platform branches`, function() {

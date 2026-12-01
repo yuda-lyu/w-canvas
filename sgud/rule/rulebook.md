@@ -4,7 +4,7 @@
 
 ## R-BIN-EXE-01 官方預建檔(檔案組 canvas)之存放、取得、校驗與離線一律依制式規格(廠商檔,釘選版本標籤)
 
-- 依據: 制式規格 `C:\opensrcOper\dspec\外部執行檔之存放下載校驗與離線.md`(以下「規格」,條號 S/M/D/O/E/T 為其條號);使用者 2026-11-01 定案新增本套件(Gitea #32,使用端提出):canvas 3.2.3 之安裝腳本被 npm 12 擋下,`build/Release/canvas.node` 不存在,比照 w-ffmpeg 等於執行階段經 wsemi `fsEnsureBins` 取得並校驗官方預建檔,**載入方式採方案①**(複製到 canvas 套件之 `build/Release` 再載入官方 npm 之 canvas).**規格為上游真理源,本條只記本套件須長成什麼樣**;與規格不一致時以規格為準並回報主控.
+- 依據: 制式規格〈外部執行檔之存放下載校驗與離線〉(以下「規格」,條號 S/M/D/O/E/T 為其條號);使用者 2026-11-01 定案新增本套件(Gitea #32,使用端提出):canvas 3.2.3 之安裝腳本被 npm 12 擋下,`build/Release/canvas.node` 不存在,比照 w-ffmpeg 等於執行階段經 wsemi `fsEnsureBins` 取得並校驗官方預建檔,**載入方式採方案①**(複製到 canvas 套件之 `build/Release` 再載入官方 npm 之 canvas).**規格為上游真理源,本條只記本套件須長成什麼樣**;與規格不一致時以規格為準並回報主控.
 - 單一擁有者: 取得一律經 `src/ensureBins.mjs`(轉呼叫 wsemi `fsEnsureBins`,`pkgRoot` 固定為本套件根,不轉傳 `floatingManifestUrl`);下載、快取、鏡像、校驗、tgz 解出與離線全由 wsemi 負責(需 wsemi ≥ 1.9.38,tgz 自該版起).**套件端不得自寫下載、快取、鏡像、校驗、解壓**(E2).
 - 規則:
   1. 清單 `bin/manifest.json`(`mode: "pinned"`、無 `commit`:只有廠商檔,無 repo 內之檔)一律由 `toolg/genBinManifest.mjs` 依官方預建檔之實際內容產生,不手寫 sha256(M1);頂層 `version` 為內附預建檔之版本(= canvas 版本);檔案組 `canvas`(M6)含 1 個壓縮檔(`url` 為官方版本標籤之資產網址,非 `releases/latest`,S3/M2;`extract.type` 為 `tgz`)與其 45 個成員(`build/Release/canvas.node` 與 44 個 dll,逐檔 sha256 與大小);**建置中繼檔**(`binding.sln`、`canvas.vcxproj`、`.filters`、`config.gypi`)與執行無關,不列入.壓縮檔之雜湊以 GitHub release API 公告之 asset digest 核對(M3,工具自動核對,取不到才於 note 載明「首次下載自算」).
@@ -15,7 +15,7 @@
   5. `ensureBins` 為 `src/ensureBins.mjs` 之預設匯出,並掛於 `WCanvas.ensureBins`(主檔 UMD 為 `module.exports = 函數`,不可改為具名匯出);`WCanvas.ensureBins` **只取至快取,不放置,也不檢查作業系統**(連網機器可為離線部署預備鏡像,規格 O4).
   6. UMD 建置:`toolg/gDistRollup.mjs` 依 dspec〈自有套件之發布與建置腳本〉(標準寫法,選項寫於本檔);建出之 dist 須把 `url`、`crypto`、`stream`、`stream/promises`、`child_process`、`module`、`fs`、`path` 列為 external 與 globals(`require`、AMD `define`、全域變數三分支皆帶有);canvas 以絕對路徑動態載入,不經模組名稱,故不列入.測試以副本並指定 cwd 執行 toolg 腳本,驗建出之 dist(`unit-dist`).
   7. 執行期(程式設計,與建置腳本無關):套件根於 `src/ensureBins.mjs` 以 `import.meta.url` 推得,`dist/` 與 `src/` 皆須位於套件根之下一層(裝在專案內時 `dist/w-canvas.umd.js` 位於 `node_modules/w-canvas/dist/`,快取仍取至其套件根之 `bin-cache/`).
-- 盤點指令: Grep `src/` 搜 `fsDownloadFile|fsMergeFiles|w-zip|fetch\(|github\.com|child_process|tar\.exe`(應無命中,測試 `unit-binManifest` 內有同判準);`node C:/opensrcOper/tools/scan-bins.mjs --only w-canvas`(主控工具,應為 OK);`npm pack --dry-run`(`bin/` 下只見 `bin/manifest.json`).
+- 盤點指令: Grep `src/` 搜 `fsDownloadFile|fsMergeFiles|w-zip|fetch\(|github\.com|child_process|tar\.exe`(應無命中,測試 `unit-binManifest` 內有同判準);`scan-bins` 盤點工具(主控工具,以本套件為範圍,應為 OK);`npm pack --dry-run`(`bin/` 下只見 `bin/manifest.json`).
 - 站點全集與判準(2026-11-01): 取得入口只有 `src/ensureBins.mjs` 一處(`src/WCanvas.mjs` 經它).
 - 已知限制: ①快取夾(預設 `<套件根>/bin-cache/<組識別>/`)須可寫(首次取得時),`node_modules` 唯讀之部署設 `W_BIN_CACHE`;但放置目標 canvas 套件之 `build/Release` 同樣須在首次呼叫時可寫(見 R-CANVAS-PLACE-01);②信任假設同規格 D6;③清單之 `extract.files` 只列 45 個執行檔,壓縮檔內之建置中繼檔不解出;④本版只有 win32-x64 一組,日後加他平台時於清單新增組(組名須含平台,`WCanvas` 依平台挑組)並調整 R-CANVAS-API-01.
 - 測試: `test/unit-binManifest.test.mjs`(M1/M2/M3/M6、45 成員、fsEnsureBins schema、版本三處同步、D1/E2、README O5、S5、T1 先放誘餌檔、規則 2a 之 npm 包檢查案)、`test/api-WCanvas.test.mjs`(真實官方資產:首次下載、第二次快取、離線與鏡像、竄改、預取)、`test/unit-WCanvas.test.mjs`(假組:鏡像壓縮檔)、`test/unit-dist.test.mjs`(規則 6、7:副本並指定 cwd 執行 `toolg/gDistRollup.mjs`,驗 dist 之 external 三分支、匯出、自子資料夾 cwd 取至套件根之 `bin-cache/`).T8(主幹模式)不適用.
@@ -43,10 +43,10 @@
   3. 載入與回傳: 以 `createRequire(import.meta.url)` 取得之 `require(<canvas 套件之 index.js 絕對路徑>)` 載入(與放置檔案者為同一資料夾),回傳其 `module.exports` 本身(原樣,非複本或命名空間).**不用 `import()`**(使用者原案寫「動態 `import('canvas')`」,2026-11-01 實測 Node 24:CommonJS 檔經 `import()` 載入失敗後,修正再 `import()` 同一網址仍得同一個失敗〔ESM 快取失敗之模組記錄〕,`require` 則於失敗時自快取移除、可重試;載入失敗〔如缺 VC 執行階段〕之修正後須能在同行程重試).
   4. 支援平台: `process.platform === 'win32' && process.arch === 'x64'`(`opt.platform`/`opt.arch` 可注入,僅供測試).
   5. 錯誤碼: `E_PLATFORM`、`E_CANVAS_MISSING`、`E_VERSION`、`E_BIN_LOCKED`、`E_COPY`、`E_HASH_MISMATCH`(放置步驟)、`E_CANVAS_LOAD`(放置後載入失敗,含 `cause`);取得步驟之 code 原樣沿用 wsemi(`E_OFFLINE_MISSING`、`E_HASH_MISMATCH`、`E_SIZE_MISMATCH`、`E_EXTRACT`、`E_MANIFEST`、`E_ARG`、`E_NETWORK`、`E_HTTP`、`E_TIMEOUT`…).一律 reject 帶 `code` 之 Error.
-  6. opt 檢測(K3/V7/V8): opt 非一般物件視為 `{}`;自用之鍵 `debug`(布林,非布林視為 false)、`funLog`(函數,否則 console.warn)、`platform`、`arch`(非空原始字串,否則取預設)給了而非預期者視為未給;`debug: true` 才警告,警告為固定詞彙、不含傳入之值,同一原因每個行程一次;未宣告之鍵忽略;轉傳之鍵為白名單(`cacheDir`、`mirror`、`offline`、`fetch`、`onProgress`、`onTrace`、`maxAttempts`、`retryDelayMs`、`stallMs`、`totalMs`),其中回呼型(`fetch`、`onProgress`、`onTrace`)給了而非函數視為未給,其餘由 wsemi 檢測(型別不符 `E_ARG`,**不靜默改用預設**:`offline` 給了字串而被忽略會使離線部署誤連網,2026-11-01 決定);`pkgRoot`、`floatingManifestUrl`、`names` 不轉傳.
+  6. opt 檢測(K3/V7/V8): opt 非一般物件視為 `{}`;自用之鍵 `debug`(布林,非布林視為 false)、`funLog`(函數,否則 console.warn)、`platform`、`arch`(非空原始字串,否則取預設)給了而非預期者視為未給;`debug: true` 才警告,警告為固定詞彙、不含傳入之值,同一原因每個行程一次;未宣告之鍵忽略;轉傳之鍵為白名單(`cacheDir`、`mirror`、`offline`、`fetch`、`onProgress`、`onTrace`、`maxAttempts`、`retryDelayMs`、`stallMs`、`totalMs`),其中回呼型(`fetch`、`onProgress`、`onTrace`)給了而非函數視為未給,其餘由 wsemi 檢測(型別不符 `E_ARG`,**不靜默改用預設**:`offline` 給了字串而被忽略會使離線部署誤連網,2026-11-01 決定);`pkgRoot`、`floatingManifestUrl`、`names` 不轉傳;**`cacheDir` 不設特例**:`undefined`、`null` 為未給(不轉傳,wsemi 走環境變數 `W_BIN_CACHE`,再無則套件根之 `bin-cache/`),給了即原樣轉傳,`''`、非字串(含包裝 `String`)、含 NUL 字元者由 wsemi 之 `fsEnsureBins` 於入口拒收(`E_ARG`,`step: 'argument'`,先於讀清單、連網與建立資料夾;wsemi ≥ 1.9.93),本套件不另判、不轉換——依 dspec〈輸入參數之檢測機制〉「寫入目標之路徑 opt 給了而無效即拒」(會寫入之快取夾亦屬之),`WCanvas(opt)` 與 `WCanvas.ensureBins(opt)` 對同一 `cacheDir` 得同一結果;同一轉傳迴圈內其他鍵(`mirror` 之 `''` 為不使用鏡像等)照原值轉傳.
   7. `onTrace`: 沿用 wsemi 之 `getTrace`;除 wsemi 之事件外另有 `canvas-platform`、`canvas-place`、`canvas-placed`、`canvas-load`(欄位見 JSDoc).
 - 已知限制: ①`canvas` 套件之 `build/Release` 內若為使用者自行編譯之 canvas.node,win32-x64 下會被官方預建檔取代(或因被載入而 `E_BIN_LOCKED`);②本套件為 Node 專用(UMD 亦只 `require` Node 內建模組與以絕對路徑載入 canvas),不支援瀏覽器.
-- 測試: `test/unit-WCanvas.test.mjs`(opt、平台分支、錯誤碼、E_CANVAS_LOAD 後同行程重試、回傳 module.exports 本身)、`test/api-WCanvas.test.mjs`(真實載入與出圖、UMD 配真實 canvas)、`test/unit-dist.test.mjs`(UMD 建置).
+- 測試: `test/unit-WCanvas.test.mjs`(opt〔含 `cacheDir` 之轉傳:以只記錄轉傳 opt 之 `ensureBins` 替身觀察 `''` 與各鍵之 `''` 原樣轉傳、`undefined`／`null` 不轉傳;端對端:`''` 於 `WCanvas` 與 `WCanvas.ensureBins` 皆得 `E_ARG`、不連網、不建快取夾,`undefined`／`null` 走預設位置或 `W_BIN_CACHE`〕、平台分支、錯誤碼、E_CANVAS_LOAD 後同行程重試、回傳 module.exports 本身)、`test/api-WCanvas.test.mjs`(真實載入與出圖、UMD 配真實 canvas)、`test/unit-dist.test.mjs`(UMD 建置).
 
 ## R-CANVAS-VER-01 預建檔與 canvas 之 JS 同版(三處同步)
 
@@ -57,3 +57,5 @@
 
 - 2026-11-01 新建(w-canvas 1.0.0 工作樹,未發布):`bin/manifest.json`、`src/WCanvas.mjs`、`src/ensureBins.mjs`、`src/placeBins.mjs`、`toolg/`、測試 4 檔與 `test/tools/`、README 等.
 - 2026-11-02 依 dspec〈自有套件之發布與建置腳本〉:`toolg/gDistRollup.mjs` 改回標準之 `'./src'`、`'./dist'`(相對 cwd,發布列於套件根執行),撤除原以腳本位置推導路徑之寫法;R-BIN-EXE-01 之 6 改為「依 dspec」並將執行期套件根推得之語句獨立為 7(程式設計,保留);原 `unit-binManifest` 讀 toolg 原文之 external 檢查改在 `unit-dist` 驗建出之 dist.本套件不另立建置腳本之路徑、共用設定或檢查層之規則.
+
+- 2026-12-01 R-CANVAS-API-01 之 6(破壞性;依賴 wsemi 1.9.93):`opt.cacheDir` 一律原樣轉傳,`''` 由原「預設位置」改為 wsemi 拒收(`E_ARG`),非字串、含 NUL 者亦由原「視為未給」改為 `E_ARG`;依 dspec〈輸入參數之檢測機制〉寫入目標之路徑 opt 給了而無效即拒,主函數與 `ensureBins` 一致;JSDoc 之預設由 `''` 改為未給,README 載於〈Breaking changes〉;其他轉傳鍵之語意不變.
