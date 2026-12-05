@@ -1,13 +1,13 @@
 {
   "name": "w-canvas",
-  "version": "1.0.50",
+  "version": "1.0.51",
   "main": "dist/w-canvas.umd.js",
   "dependencies": {
     "canvas": "3.2.3",
-    "wsemi": "^1.9.103"
+    "wsemi": "^1.9.104"
   },
   "devDependencies": {
-    "w-package-tools": "^1.1.34"
+    "w-package-tools": "^1.1.35"
   },
   "scripts": {
     "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",
