@@ -8,8 +8,23 @@ A package for node-canvas (the official `canvas` package) that gets its native f
 [![npm download](https://img.shields.io/npm/dm/w-canvas.svg)](https://npmjs.org/package/w-canvas) 
 [![jsdelivr download](https://img.shields.io/jsdelivr/npm/hm/w-canvas.svg)](https://www.jsdelivr.com/package/npm/w-canvas)
 
-## Documentation
-To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-canvas/global.html).
+## 定位
+免執行安裝腳本即可繪圖之node-canvas封裝套件
+
+## 何時用 / 不適用
+- 適用:在Node.js(Windows x64)以canvas API繪圖並輸出圖片,而安裝環境不執行`canvas`之安裝腳本(如npm 12之預設)
+- 適用:內網或離線部署,事先備妥原生檔(見〈外部執行檔〉)
+- 不適用:把HTML版面轉成圖片請用`w-html2png`;圖片轉檔、縮放、裁切請用`w-image-proc`
+- 不適用:由數據直接產製甘特圖或資訊圖請用`w-ganttchart`、`w-infographic`;非Windows x64平台本版不支援
+
+## API 一覽
+<!-- wpt:api:start files=WCanvas.mjs -->
+
+| 名稱 | 參數 | 說明 |
+| --- | --- | --- |
+| WCanvas | [opt], [opt.debug], [opt.funLog], [opt.platform], [opt.arch], [opt.cacheDir], [opt.mirror], [opt.offline], [opt.fetch], [opt.onProgress], [opt.onTrace], [opt.maxAttempts], [opt.retryDelayMs], [opt.stallMs], [opt.totalMs] | 取得可用之node-canvas(官方npm套件canvas)，回傳其匯出(createCanvas、loadImage、registerFont等canvas之全部匯出，原樣) |
+
+<!-- wpt:api:end -->
 
 ## Core
 > `w-canvas` runs in `Windows x64` (win32-x64) in this version.
@@ -68,6 +83,23 @@ test()
 
 `WCanvas()` returns the exports of `canvas` as they are, so replace `import { createCanvas, loadImage } from 'canvas'` by `let { createCanvas, loadImage } = await WCanvas()` (top-level `await` is available in `.mjs`). It can be called many times: later calls take the files from the cache and skip the files already in place.
 
+## 用法
+
+首次呼叫`WCanvas()`時下載官方預建檔(約15 MB),須可連GitHub或以`W_BIN_MIRROR`指定鏡像(見〈外部執行檔〉).
+
+```alias
+import fs from 'fs'
+import WCanvas from 'w-canvas/src/WCanvas.mjs'
+
+let { createCanvas } = await WCanvas()
+
+let canvas = createCanvas(240, 80)
+let ctx = canvas.getContext('2d')
+ctx.fillStyle = '#1976d2'
+ctx.fillRect(10, 10, 60, 60)
+fs.writeFileSync('./demo.png', canvas.toBuffer('image/png'))
+```
+
 ## 外部執行檔
 
 本套件執行時需要下列官方預建檔(node-canvas 之 `canvas.node` 與其相依之 44 個 dll,共 45 個檔,皆為執行所需;不含建置中繼檔),不含於 npm 包:
@@ -112,3 +144,6 @@ test()
 本版不保留舊版相容:
 
 - `opt.cacheDir: ''`(`WCanvas(opt)` 與 `WCanvas.ensureBins(opt)`)改為拒收:原為預設位置,現 reject `E_ARG`(訊息 `fsEnsureBins: invalid opt.cacheDir: must be a non-empty string`,於入口拒收,不連網、不建快取夾、不改走 `W_BIN_CACHE` 或預設位置)。非字串、含 NUL 字元之 `cacheDir` 原視為未給,現亦 reject `E_ARG`。要用預設位置請不給 `cacheDir`(或給 `undefined`、`null`)。此為 wsemi 1.9.93 起之 `fsEnsureBins` 行為,本套件原樣轉傳。
+
+## Documentation
+To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-canvas/global.html).
