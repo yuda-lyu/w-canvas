@@ -1,11 +1,11 @@
 {
   "name": "w-canvas",
-  "version": "1.0.57",
+  "version": "1.0.58",
   "description": "免執行安裝腳本即可繪圖之node-canvas封裝套件",
   "main": "dist/w-canvas.umd.js",
   "dependencies": {
     "canvas": "3.2.3",
-    "wsemi": "^1.9.111"
+    "wsemi": "^1.9.112"
   },
   "devDependencies": {
     "w-package-tools": "^1.1.40"
