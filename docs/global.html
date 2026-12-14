@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#WCanvas">WCanvas</a></li><li><a href="global.html#ensureBins">ensureBins</a></li><li><a href="global.html#placeBins">placeBins</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#WCanvas">WCanvas</a></li><li><a href="global.html#checkOpt">checkOpt</a></li><li><a href="global.html#ensureBins">ensureBins</a></li><li><a href="global.html#placeBins">placeBins</a></li></ul>
     
 </nav>
 
@@ -154,7 +154,7 @@ Windows下目標檔若被其他行程載入(例如換版時舊版canvas.node仍�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WCanvas.mjs.html">WCanvas.mjs</a>, <a href="WCanvas.mjs.html#line228">line 228</a>
+        <a href="WCanvas.mjs.html">WCanvas.mjs</a>, <a href="WCanvas.mjs.html#line193">line 193</a>
     </li></ul></dd>
     
 
@@ -303,7 +303,7 @@ test()
                 </td>
             
 
-            <td class="description last"><p>輸入設定物件，非一般物件視為{}，各鍵給了而非預期之型別視為未給並採用預設，預設{}</p>
+            <td class="description last"><p>輸入設定物件，undefined或null視為未給；給了須為一般物件(原型為Object.prototype或null)，非一般物件(字串、數字、陣列、函數、類別實例、Map等)或不可讀(已撤銷之Proxy等)時reject帶code為E_ARG之Error(invalid opt: must be a readable object，step為argument)，先於任何讀取、下載與通知；一般物件只讀其自有屬性且每鍵只讀一次，本函數自用之鍵(platform、arch、debug、funLog)與回呼型之鍵(onProgress、onTrace)給了而非預期之型別(含讀取拋錯)視為未給並採用預設，轉傳給wsemi之fsEnsureBins之其餘鍵(cacheDir、mirror、offline、fetch、maxAttempts、retryDelayMs、stallMs、totalMs)原樣轉傳由其檢測(無效即E_ARG，不靜默改用預設)，讀取拋錯時亦reject E_ARG，預設{}</p>
                 <h6>Properties</h6>
                 
 
@@ -366,7 +366,7 @@ test()
                 </td>
             
 
-            <td class="description last"><p>輸入是否輸出警告，為true時，非預期之opt鍵改用預設會輸出警告(固定詞彙，不含傳入之值，同一原因每個行程只輸出一次)，非布林視為false，預設false</p></td>
+            <td class="description last"><p>輸入是否輸出警告，為true時，非預期之opt鍵改用預設會輸出警告(固定詞彙，不含傳入之值，同一鍵每個行程只輸出一次)，須恰為true才生效，預設false</p></td>
         </tr>
 
     
@@ -406,7 +406,7 @@ test()
                 </td>
             
 
-            <td class="description last"><p>輸入警告輸出函數，格式為(msg)=&gt;{}，opt.debug為true時有給則交此函數，未給則用console.warn，預設null</p></td>
+            <td class="description last"><p>輸入警告輸出函數，格式為(msg, { fn, reason, key })=&gt;{}，opt.debug為true時有給則交此函數(其拋錯與回傳之rejection皆忽略)，未給或非函數則用console.warn，預設null</p></td>
         </tr>
 
     
@@ -635,12 +635,10 @@ test()
             
                 <td class="default">
                 
-                    <code>null</code>
-                
                 </td>
             
 
-            <td class="description last"><p>輸入fetch函數(測試注入或處理認證)，未給時用全域fetch，轉傳給wsemi之fsEnsureBins檢測</p></td>
+            <td class="description last"><p>輸入fetch函數(測試注入或處理認證)，未給(undefined、null)時用全域fetch，給了而非函數時原樣轉傳給wsemi之fsEnsureBins拒收(E_ARG，fetch為安全相關之注入點，不靜默改用全域fetch)</p></td>
         </tr>
 
     
@@ -913,7 +911,7 @@ test()
 
         
 <div class="param-desc">
-    <p>回傳Promise，resolve回傳canvas之匯出(createCanvas、loadImage、registerFont等)，reject回傳帶code之Error：E_PLATFORM(不支援之平台且無自行編譯之canvas.node)、E_CANVAS_MISSING(找不到canvas套件)、E_VERSION(canvas版本與預建檔不同)、E_BIN_LOCKED(目標檔被其他行程載入而無法覆蓋)、E_COPY(無法寫入canvas套件資料夾)、E_CANVAS_LOAD(放置後載入canvas失敗)，以及取得預建檔時wsemi之fsEnsureBins之E_OFFLINE_MISSING、E_HASH_MISMATCH、E_SIZE_MISMATCH、E_EXTRACT、E_MANIFEST、E_ARG、E_NETWORK、E_HTTP、E_TIMEOUT等</p>
+    <p>回傳Promise，resolve回傳canvas之匯出(createCanvas、loadImage、registerFont等)，reject回傳帶code之Error：E_ARG(opt非一般物件或不可讀，或轉傳之鍵無效)、E_PLATFORM(不支援之平台且無自行編譯之canvas.node)、E_CANVAS_MISSING(找不到canvas套件)、E_VERSION(canvas版本與預建檔不同；附installed、expected與dir)、E_BIN_LOCKED(目標檔被其他行程載入而無法覆蓋；附step、file、target、expected{ sha256, size }與cause)、E_COPY(無法寫入canvas套件資料夾；附step、file、target與cause)、E_HASH_MISMATCH(複製後之檔與清單不符；附step、file、source、expected{ sha256, size }與actual{ sha256, size })、E_CANVAS_LOAD(放置後載入canvas失敗；附dir、detail[載入失敗之原因，原生message]與cause)，以及取得預建檔時wsemi之fsEnsureBins之E_OFFLINE_MISSING、E_HASH_MISMATCH、E_SIZE_MISMATCH、E_EXTRACT、E_MANIFEST、E_ARG、E_NETWORK、E_HTTP、E_TIMEOUT等；自建錯誤之訊息只含錯誤碼、組內相對路徑、版本號、平台與處置建議，路徑、sha256與原生錯誤之message改由上列結構欄位提供，cause為不含路徑之固定詞彙(operation failed，有合格code者附code)</p>
 </div>
 
 
@@ -940,7 +938,167 @@ test()
 
     
 
-    <h4 class="name" id="ensureBins"><span class="type-signature"></span>ensureBins<span class="signature">(opt<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {Promise}</span></h4>
+    <h4 class="name" id="checkOpt"><span class="type-signature"></span>checkOpt<span class="signature">(rd)</span><span class="type-signature"> &rarr; {undefined}</span></h4>
+
+    
+
+
+
+
+<dl class="details">
+    
+    <dt class="tag-description">Description:</dt>
+    <dd class="tag-description"><ul class="dummy"><li><p>opt之判定(WCanvas與WCanvas.ensureBins兩個入口共用, 判定只寫這一處)</p>
+<p>本套件之入口轉傳之鍵含wsemi之fsEnsureBins之嚴格鍵(cacheDir、mirror、offline、fetch等, 給了而無效即E_ARG)，屬「有嚴格鍵」之入口：
+opt給了(非undefined、null)而非一般物件(原型為Object.prototype或null)或不可讀者拒收，不靜默視為{}，先於任何讀取、下載與通知(輸入參數之檢測機制V4、V8)</p></li></ul></dd>
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="checkOpt.mjs.html">checkOpt.mjs</a>, <a href="checkOpt.mjs.html#line19">line 19</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+
+
+
+
+
+
+
+
+    <h5 class="h5-parameters">Parameters:</h5>
+    
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>rd</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">function</span>
+
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p>輸入wsemi之getOptReader回傳之讀取器(以其rd.opt判定: 'absent'、'object'為合格, 'invalid'、'unreadable'拒收)</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<h5 class="h5-returns">Returns:</h5>
+
+        
+<div class="param-desc">
+    <p>合格時無回傳, 不合格時同步丟出E_ARG</p>
+</div>
+
+
+
+<dl class="param-type">
+    <dt>
+        Type
+    </dt>
+    <dd>
+        
+<span class="param-type">undefined</span>
+
+
+
+    </dd>
+</dl>
+
+    
+
+
+
+        
+            
+
+    
+
+    <h4 class="name" id="ensureBins"><span class="type-signature type-signature-async">(async) </span>ensureBins<span class="signature">(opt<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {Promise}</span></h4>
 
     
 
@@ -960,7 +1118,7 @@ test()
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="ensureBins.mjs.html">ensureBins.mjs</a>, <a href="ensureBins.mjs.html#line40">line 40</a>
+        <a href="ensureBins.mjs.html">ensureBins.mjs</a>, <a href="ensureBins.mjs.html#line76">line 76</a>
     </li></ul></dd>
     
 
@@ -1089,7 +1247,7 @@ test()
                 </td>
             
 
-            <td class="description last"><p>輸入設定物件, 交wsemi之fsEnsureBins(names、cacheDir、mirror、offline、onProgress等), pkgRoot固定為本套件根</p></td>
+            <td class="description last"><p>輸入設定物件，undefined或null視為未給；給了須為一般物件(原型為Object.prototype或null)，非一般物件(字串、數字、陣列、函數、類別實例、Map等)或不可讀(已撤銷之Proxy等)時reject帶code為E_ARG之Error(invalid opt: must be a readable object，step為argument)，先於任何下載；其自有屬性(含存取器，以呼叫端之opt為this取值)交wsemi之fsEnsureBins(names、cacheDir、mirror、offline、fetch、onProgress等，由其檢測，無效即E_ARG)，floatingManifestUrl不轉傳亦不讀其值，pkgRoot固定為本套件根</p></td>
         </tr>
 
     
@@ -1115,7 +1273,7 @@ test()
 
         
 <div class="param-desc">
-    <p>回傳Promise, resolve回傳{ canvas: 組資料夾之絕對路徑 }, 另有不可列舉之bundles.canvas.files[組內路徑]為各檔之絕對路徑, reject回傳帶code之Error(E_OFFLINE_MISSING、E_HASH_MISMATCH、E_EXTRACT等)</p>
+    <p>回傳Promise, resolve回傳{ canvas: 組資料夾之絕對路徑 }, 另有不可列舉之bundles.canvas.files[組內路徑]為各檔之絕對路徑, reject回傳帶code之Error(E_ARG、E_OFFLINE_MISSING、E_HASH_MISMATCH、E_EXTRACT等)</p>
 </div>
 
 
@@ -1161,7 +1319,7 @@ canvas.node最後放置(中途失敗時不留下有canvas.node而缺dll之狀態
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="placeBins.mjs.html">placeBins.mjs</a>, <a href="placeBins.mjs.html#line157">line 157</a>
+        <a href="placeBins.mjs.html">placeBins.mjs</a>, <a href="placeBins.mjs.html#line162">line 162</a>
     </li></ul></dd>
     
 
@@ -1445,7 +1603,7 @@ canvas.node最後放置(中途失敗時不留下有canvas.node而缺dll之狀態
                 </td>
             
 
-            <td class="description last"><p>輸入更名被占用類錯誤時之最多嘗試次數，預設5</p></td>
+            <td class="description last"><p>輸入更名被占用類錯誤時之最多嘗試次數，須為至少1之整數(數字字串亦可，轉為數值)，非預期者用預設，預設5</p></td>
         </tr>
 
     
@@ -1485,7 +1643,7 @@ canvas.node最後放置(中途失敗時不留下有canvas.node而缺dll之狀態
                 </td>
             
 
-            <td class="description last"><p>輸入重試間隔基數毫秒，預設100</p></td>
+            <td class="description last"><p>輸入重試間隔基數毫秒，第n次失敗後等待delayMs乘n毫秒，須為不小於0之有效數字(數字字串亦可，轉為數值)，非預期者用預設，預設100</p></td>
         </tr>
 
     
@@ -1518,7 +1676,7 @@ canvas.node最後放置(中途失敗時不留下有canvas.node而缺dll之狀態
 
         
 <div class="param-desc">
-    <p>回傳Promise，resolve回傳{ total, copied, skipped, exists }，reject回傳帶code之Error(E_BIN_LOCKED、E_COPY、E_HASH_MISMATCH)</p>
+    <p>回傳Promise，resolve回傳{ total, copied, skipped, exists }，reject回傳帶code之Error(E_BIN_LOCKED、E_COPY、E_HASH_MISMATCH)；訊息只含錯誤碼與組內相對路徑，目標路徑(target)、來源路徑(source)、期望值(expected)與實得值(actual)在結構欄位，cause為不含路徑之固定詞彙</p>
 </div>
 
 
@@ -1560,7 +1718,7 @@ canvas.node最後放置(中途失敗時不留下有canvas.node而缺dll之狀態
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 13 2026 15:07:10 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 14 2026 23:30:24 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

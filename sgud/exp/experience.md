@@ -2,6 +2,29 @@
 
 本檔為執行工作時特有之累積經驗,留給後續之嘗試、執行與判斷,由agent自行編列、擴充與維護.過長時抽出舊者為`experience_<年月日>.md`,並於本檔註明何時抽出.
 
+## 2026-12-14 第二筆:opt 拒收、自組錯誤訊息不帶路徑、`isFile` 改 `fsIsFile`(wc896b)
+
+- **兩個入口之 opt 判定只寫一處**:`src/checkOpt.mjs` 之 `checkOpt(rd)` 以 `rd.opt === 'invalid' || 'unreadable'` 判定並丟 `E_ARG`,`WCanvas`(經 `readOpt`)與 `WCanvas.ensureBins` 各自 `getOptReader` 後呼叫同一個;測試以「兩入口 × 12 種非一般物件」矩陣驗,不各寫一份斷言.`getOptReader` 之 `rd.opt` 只有 `absent`/`object`/`invalid`/`unreadable` 四值,建構時不讀任何鍵,故拒收前零讀取(類別實例上之 `offline` 存取器計數為 0 可證).
+- **`ensureBins` 要寫成 `async function` 才得 rejection**:改前為同步函數(回 `fsEnsureBins` 之 Promise),opt 檢測改為同步丟錯會使 `WCanvas.ensureBins(5)` 同步拋出而非 reject;改為 `async` 後兩入口形狀一致.轉傳依 w-scan-stress 範本:`Reflect.ownKeys` 逐鍵複製描述子,存取器改為 `get.call(opt)`(以呼叫端之 opt 為 `this`),不用展開(`{ ...opt }` 對存取器亦以 opt 為 `this`,但會漏掉不可列舉者且不排除 `floatingManifestUrl` 之讀取——範本於迴圈內 `continue` 跳過,不讀其值).
+- **`fetch` 不屬回呼型**:`fetch` 為安全相關之注入點(dspec §10.5),給了而非函數須拒收;改為與 `offline` 等同列於「原樣轉傳、讀取拋錯 `E_ARG`」之鍵,`onProgress`/`onTrace` 才是 K3 之回呼型(視為未給).原測試中以 `fetch: 'x'` 湊「非函數視為未給」者需改用 `onProgress`/`onTrace`.
+- **自組錯誤訊息改結構欄位**:訊息只留錯誤碼、組內相對路徑 `f.path`、版本號、平台與處置建議;絕對路徑、sha256、原生 `message` 改為 `dir`、`detail`、`source`、`expected`、`actual`、`target`;`cause` 改為不含路徑之固定詞彙(`src/errCause.mjs`;wsemi 之同功能函數在 `_fsErrMsg`,屬內部模組,依 L0e 不匯入,故自備最小版).`E_CANVAS_LOAD` 括號內之 code 須過 `^[A-Za-z0-9_]{1,64}$`(否則 `error`),但 `canvas-load` 事件之 `code` 欄位依裁示不變(仍為原錯誤之 code),兩者故意不同.
+- **測試以 `leaksOf` 掃訊息**:夾具根(含 `/`、`\` 兩種分隔)、磁碟機代號路徑(`[A-Za-z]:[\\/]`)與 64 位十六進位三類,命中只回種類不回值;每個自組錯誤之測試各加一次,並另斷言結構欄位可取得,避免只刪訊息而資訊遺失.
+- **`isFile` 改 `fsIsFile(fp, { followLink: true })` 無外顯差異**:兩者於一般檔、連結指向一般檔、資料夾、懸空連結、不存在皆同結果,故無「修前紅」之行為案;修前紅證據為結構守門(去除註解後以識別字比對 `fs` 匯入與 `statSync`,附盲點自測),行為案(以 `fs.lstatSync` 替身令連結被當連結、`statSync` 替身令懸空)用來殺「`followLink` 改 false」之變異.替身須在 `finally` 還原,且只對指定路徑生效.
+- **測試檔內寫字元碼用 `String.fromCharCode`**:Write/Edit 會把參數中之 `\uXXXX` 先解碼成字元,測試要放 NUL 或非 ASCII 字元時,以 `String.fromCharCode(0)`、`String.fromCharCode(201)` 組出,不寫 `\u0000`.
+- **變異檢查之基準**:工作樹含前一輪未提交之改動時,`mutcheck` 預設以 `HEAD` 為基準會把前輪之改動行一併變異(本輪 276 候選中只有 157 屬本輪);以 `--at <檔:行>` 縮到本輪之改動行,並於跑期間不改 `src/` 與所選測試檔(只改 README、sgud 無妨,工具只比雜湊).`mocha --reporter json` 不印摘要行,`quiet-run` 會警告「未見測試摘要行」,以報告檔之 `stats` 判讀.
+
+## 2026-12-14 改用 wsemi 既有函數(getOptReader、genErr、delay、fsGetFileHash、fsReadJson 等)
+
+- **getOptReader 之警告去重表是 wsemi 行程內共用**(上限 256,鍵為 tag+key):同一 mocha 檔內多案對同一鍵警告時,後案收不到;凡斷言警告之案先 `getOptReader.resetWarned()`(`test/unit-WCanvas.test.mjs` 之 `reading by getOptReader` 於 `beforeEach` 重設).警告斷言須用固定詞彙全文,並斷言不含傳入之值.
+- **getOptReader 之 `rd.funLog` 只在 `debug === true` 且為函數時有值**:funLog 給了而非函數時 getOptReader 不警告,須自行 `rd.warn('funLog', 'a function', 'console.warn')`(出口因 funLog 非函數而落到 console.warn).轉傳型非回呼鍵以 `rd.status(k)`(`absent`/`given`/`unreadable`)+`rd.read(k)` 取原值,`unreadable` 自丟 `E_ARG`;回呼型以 `rd(k, null, isfun, 'a function', '(not set)')`.
+- **fsGetFileHash 之 reject 是字串**(`operation failed (code EIO)`,不含路徑),依 `err.code` 判斷占用類之處須自字串取碼並丟帶 `code` 之 Error(`placeBins.mjs` 之 `hashOf`);測試以替換 `fs.createReadStream`(僅對 `.tmp` 路徑回傳會 destroy 之 Readable)模擬讀取失敗,wsemi 與本套件共用同一 `fs` 物件故可行.
+- **genErr 之 `code` 最後設定、`cause` 為自有不可列舉**:`Object.keys(err)` 之順序與內容變動(舊版 `code` 在前、`cause` 可列舉);錯誤形狀之測試以 `Object.getOwnPropertyDescriptor`/`propertyIsEnumerable` 斷言,不以 `deepStrictEqual(err, …)`.
+- **以記錄計時器取代 `sleep` 斷言重試**:測試把 `globalThis.setTimeout` 暫換為只記錄毫秒數且改為 0 毫秒觸發,即可斷言 `delayMs`×n 之序列([100,200,300,400])而不真等;`delay` 經全域 `setTimeout`(wsemi 之 `pmRetry` 內部亦經 `delay`).持續回 EBUSY 之更名以暫換 `fs.promises.rename` 達成(不碰載入中之 canvas).
+- **修前紅之鏡像根**:於 `./tmp/<案名>/mirror-old/` 放改前之 `src/`(自動複本)+現行 `test/`(含 `tools/`)+`bin/manifest.json`+`package.json`,以該夾為工作目錄跑 mocha(測試以 `process.cwd()` 找 repo、以 `../src` 找被測物);裸名匯入經向上解析落到本 repo 之 `node_modules`,不建目錄連結.
+- **量「同步阻塞」不能只看 `monitorEventLoopDelay`**(同步段結束後才記一筆,看不出段內阻塞),改以 `setInterval(5ms)` 記錄最大間隔:wsemi `fsCopyFileSafe` 首次放置 45 檔約 130ms 全程阻塞、占用重試約 530ms 全程阻塞,自寫之非同步版最長間隔約 18ms(見規則帳本 R-CANVAS-PLACE-01 之 3a).
+- **Node 之 `require.resolve('canvas/package.json')` 先拒收非物件之 package.json**(`ERR_INVALID_PACKAGE_CONFIG`:無法解析、空檔、`null`、陣列、數字、字串皆然,Node v24.22.1 實測;`{}` 則通過):`resolveCanvas` 之「讀得非物件」分支只在「解析之後,`fsReadJson` 讀取時內容不同」(被換掉、截斷、讀取失敗)才走到;測試以暫換 `fs.readFileSync`(只對該路徑,wsemi 與本套件共用同一 `fs` 物件)模擬,只改檔案內容會被 Node 先攔下而測不到該分支.
+- **變異存活之補法**: 訊息模板之插值(`${…}`)變異須以逐字全文斷言殺——只斷言 `includes` 片段會漏掉同值出現多次者(如版本號在訊息中出現兩次);刪 `await`(等待後才重試)之變異須以「計時器由測試手動放行」之案殺:只攔截本案專用之毫秒值,斷言放行前更名次數不增;立即觸發之記錄計時器殺不了此類.補案後以 `mutcheck --rerun <前次輸出夾> --status survived` 只重跑存活者(約 1.5 分),結案前仍整體重跑一次.
+
 ## 2026-12-01 `opt.cacheDir: ''` 改依規格拒收(cv806b)
 
 - 同日前一輪曾把 `WCanvas(opt)` 之 `cacheDir: ''` 改為「視為未給、不轉傳」,與 dspec〈輸入參數之檢測機制〉「寫入目標之路徑 opt 給了而無效(含空字串)即拒,會寫入之快取夾亦屬之」衝突,且使 `WCanvas` 與直通 wsemi 之 `WCanvas.ensureBins` 不一致,本輪撤回.轉傳給 wsemi 之鍵,其無效值之處置以 wsemi 與 dspec 為準,本套件不在轉傳迴圈內另做轉換;改轉傳語意前先查 dspec 對該鍵之分類(安全相關、寫入目標等 K3 之例外).

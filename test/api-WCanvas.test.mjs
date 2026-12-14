@@ -366,7 +366,9 @@ describe(`WCanvas (real prebuilt files)`, function() {
         }
         assert.strict.equal(err && err.code, 'E_BIN_LOCKED', err && err.message)
         assert.strict.equal(err.target, fpNode)
-        assert.strict.equal(err.message.includes(fpNode) && /Stop every process/.test(err.message), true, err.message)
+        //V20(2026-12-14裁4): 訊息只寫組內相對路徑、原因與處置, 不帶目標檔之絕對路徑(在結構欄位err.target)
+        assert.strict.equal(err.message.includes(err.file) && /Stop every process that has loaded canvas/.test(err.message), true, err.message)
+        assert.strict.equal(err.message.includes(fpNode) || err.message.includes(pkg.fdCanvas), false, err.message)
         assert.strict.equal(hashOf(fpNode), members.find((v) => v.path.endsWith('canvas.node')).sha256) //目標未被改
         assert.strict.equal(fs.readdirSync(path.dirname(fpNode)).some((n) => n.endsWith('.tmp')), false)
 

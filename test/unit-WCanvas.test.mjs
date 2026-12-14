@@ -3,9 +3,11 @@ import path from 'path'
 import http from 'http'
 import assert from 'assert'
 import Module from 'module'
+import { Readable } from 'stream'
 import { pathToFileURL } from 'url'
 import { makeFakeBundle, sha256Of } from './tools/fakeBundle.mjs'
 import { makeFakePkg } from './tools/fakePkg.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import placeBins from '../src/placeBins.mjs'
 
 
@@ -128,6 +130,24 @@ describe(`WCanvas (fake bundle)`, function() {
         return r
     }
 
+    //leaksOf, 自建錯誤之訊息中不得出現之內容(輸入參數之檢測機制V20: 訊息不帶路徑、sha256與原生錯誤之message, 其值改由結構欄位提供): 夾具根(含其下之暫存夾、快取與假套件)、磁碟機代號路徑、64位十六進位字串; 回傳命中之種類(不含命中之值)
+    let leaksOf = (msg) => {
+        let r = []
+        let low = String(msg).toLowerCase()
+        for (let s of [fdt, fdt.replace(/\\/g, '/')]) {
+            if (low.includes(s.toLowerCase())) {
+                r.push('fixture folder')
+            }
+        }
+        if (/[a-z]:[\\/]/i.test(String(msg))) {
+            r.push('drive path')
+        }
+        if (/[0-9a-f]{64}/i.test(String(msg))) {
+            r.push('sha256')
+        }
+        return [...new Set(r)]
+    }
+
     //withEnv, 暫時設定環境變數(值為undefined代表刪除), 結束後還原
     let withEnv = async(vars, fun) => {
         let old = {}
@@ -157,8 +177,8 @@ describe(`WCanvas (fake bundle)`, function() {
 
     describe(`opt checks (input-check spec K3, V4, V5, V7)`, function() {
 
-        //K3、V4: opt本身非一般物件視為{}, 取預設; 預設之快取在假套件根(不隨環境變數), 以環境變數指向假套件根內之快取並移除鏡像與離線
-        it(`should treat an opt that is not a plain object as {} (undefined, null, number, string, array, boolean) and not warn`, async function() {
+        //K3、V4: opt為undefined或null視為未給({}), 取預設; 預設之快取在假套件根(不隨環境變數), 以環境變數指向假套件根內之快取並移除鏡像與離線; 其餘非一般物件者拒收, 見下一個describe
+        it(`should treat an opt that is undefined or null as not given ({}) and not warn`, async function() {
             let t = await setup('optSelf')
             let warns = []
             let warnOrig = console.warn
@@ -167,9 +187,15 @@ describe(`WCanvas (fake bundle)`, function() {
             }
             try {
                 await withEnv({ W_BIN_CACHE: path.join(t.pkg.fdPkg, 'envcache'), W_BIN_MIRROR: undefined, W_BIN_OFFLINE: undefined }, async() => {
-                    for (let v of [undefined, null, 5, 'abc', [], true]) {
+                    for (let v of [undefined, null]) {
                         let C = await t.W(v)
                         assert.strict.equal(C.stub, true, String(v))
+                    }
+
+                    //WCanvas.ensureBins之opt為undefined、null或未給亦視為{}(取預設, 此處經環境變數W_BIN_CACHE自上面已備妥之快取取得; 轉傳物件為空物件而非undefined)
+                    for (let [name, run] of [['undefined', () => t.W.ensureBins(undefined)], ['null', () => t.W.ensureBins(null)], ['no argument', () => t.W.ensureBins()]]) {
+                        let bins = await run()
+                        assert.strict.equal(bins.canvas, path.join(t.pkg.fdPkg, 'envcache', 'w-canvas', fb.bundleId), `ensureBins with ${name}`)
                     }
                 })
             }
@@ -216,7 +242,7 @@ describe(`WCanvas (fake bundle)`, function() {
             assert.strict.equal(warns[0].includes('opt.funLog'), true)
         })
 
-        //V7: 未宣告之鍵忽略; 轉傳之回呼型(fetch、onProgress、onTrace)給了而非函數視為未給(K3), 函數則轉傳
+        //V7: 未宣告之鍵忽略; 轉傳之回呼型(onProgress、onTrace)給了而非函數視為未給(K3), 函數則轉傳(fetch為安全相關之K3例外, 給了而非函數不視為未給, 見fetch之案)
         it(`should ignore undeclared keys, ignore non-function callbacks and forward the function callbacks to fsEnsureBins`, async function() {
             let t = await setup('optFwd')
             let prog = []
@@ -239,7 +265,7 @@ describe(`WCanvas (fake bundle)`, function() {
             assert.strict.equal(C.stub, true)
             assert.strict.deepStrictEqual(fet, [fb.urlAsset])
             assert.strict.equal(prog.includes('download') && prog.includes('ready'), true, prog.join())
-            let C2 = await t.W({ ...t.base, onProgress: 5, fetch: 'x' }) //非函數之回呼視為未給, 且快取已有, 不連網
+            let C2 = await t.W({ ...t.base, onProgress: 5, onTrace: {} }) //非函數之回呼視為未給, 且快取已有, 不連網
             assert.strict.equal(C2.stub, true)
         })
 
@@ -275,7 +301,7 @@ describe(`WCanvas (fake bundle)`, function() {
                 assert.ok(err && err.code === 'E_FWD_STOP', `the recording stub must be reached and stop the flow (no download)`) //固定訊息, 不內插錯誤
                 return fwds[fwds.length - 1]
             }
-            return { fwds, call }
+            return { fwds, call, W }
         }
 
         //opt.cacheDir給了即原樣轉傳(''不另做轉換; wsemi之fsEnsureBins對給了而無效之cacheDir回E_ARG, ''屬無效; dspec輸入參數之檢測機制: 寫入目標之路徑opt給了而無效即拒), 規則帳本R-CANVAS-API-01之6
@@ -381,6 +407,447 @@ describe(`WCanvas (fake bundle)`, function() {
             }
         })
 
+        //opt之讀取經wsemi之getOptReader: 以下各案釘住其語意; 警告之去重表為行程內共用(wsemi), 各案先重設
+        describe(`reading by getOptReader (V4, V5, V11, K3, K9)`, function() {
+
+            beforeEach(function() {
+                getOptReader.resetWarned()
+            })
+
+            //defGetter, 於o定義讀取時呼叫fn之自有存取器屬性(可列舉)
+            let defGetter = (o, k, fn) => {
+                Object.defineProperty(o, k, {
+                    get: fn,
+                    enumerable: true,
+                })
+            }
+
+            //withWarns, 記錄執行期間之console.warn
+            let withWarns = async(fun) => {
+                let warns = []
+                let warnOrig = console.warn
+                console.warn = (m) => {
+                    warns.push(m)
+                }
+                try {
+                    await fun()
+                }
+                finally {
+                    console.warn = warnOrig
+                }
+                return warns
+            }
+
+            //V4(含K3例外之鍵之入口拒收): opt給了而非一般物件(類別實例、函數、Map、原型非Object.prototype者)時reject E_ARG, 其鍵(含debug)不被讀取, 不警告(此處之全形式矩陣見describe `opt that is not a plain object`)
+            it(`should reject an opt that is a class instance, a function, a Map or an object with a foreign prototype (its keys are not read, no warning)`, async function() {
+                let t = await setup('optForms')
+                class Opts {
+                    constructor() {
+                        this.platform = 'linux'
+                        this.arch = 'arm64'
+                        this.debug = true
+                    }
+                }
+                let fn = Object.assign(() => {}, { platform: 'linux', arch: 'arm64', debug: true })
+                let forms = [new Opts(), fn, new Map([['platform', 'linux']]), Object.create({ platform: 'linux', arch: 'arm64', debug: true })]
+                let warns = await withWarns(async() => {
+                    await withEnv({ W_BIN_CACHE: path.join(t.pkg.fdPkg, 'envcache'), W_BIN_MIRROR: undefined, W_BIN_OFFLINE: undefined }, async() => {
+                        for (let v of forms) {
+                            let err = await catchErr(() => t.W(v))
+                            assert.ok(err !== null && err.code === 'E_ARG', `this opt must be rejected with E_ARG: ${err && err.code}`)
+                        }
+                    })
+                })
+                assert.strict.deepStrictEqual(warns, [])
+                assert.strict.deepStrictEqual(hits, [])
+            })
+
+            //K3、V5、K9: platform、arch給了而非非空字串者取預設, debug為true時以固定詞彙警告(不含傳入之值), 交funLog(msg, { fn, reason, key }), 同一鍵每個行程一次
+            it(`should warn with fixed wording and without the given value, through funLog(msg, info), once per key per process`, async function() {
+                let t = await setup('optWarn')
+                let logs = []
+                let infos = []
+                let funLog = (m, info) => {
+                    logs.push(m)
+                    infos.push(info)
+                }
+                let secret = { toString: () => 'SECRET-VALUE' }
+                for (let v of [123456, '', {}, [], true, false, 0, NaN, secret]) {
+                    await t.call({ debug: true, funLog, platform: v, arch: v })
+                }
+                assert.strict.deepStrictEqual(logs, [
+                    `[w-canvas WCanvas] invalid opt.platform: must be a non-empty string, using default ${process.platform}`,
+                    `[w-canvas WCanvas] invalid opt.arch: must be a non-empty string, using default ${process.arch}`,
+                ])
+                assert.strict.deepStrictEqual(infos.map((v) => ({ ...v })), [
+                    { fn: 'w-canvas WCanvas', reason: 'invalid', key: 'platform' },
+                    { fn: 'w-canvas WCanvas', reason: 'invalid', key: 'arch' },
+                ])
+                assert.ok(logs.every((m) => !m.includes('SECRET')), `the warnings must not carry the given value`)
+            })
+
+            //V5: debug須恰為true才警告(非布林視為false), 無效值不論debug皆取預設
+            it(`should not warn unless debug is exactly true, and still use the defaults`, async function() {
+                let t = await setup('optDebug')
+                let logs = []
+                let funLog = (m) => {
+                    logs.push(m)
+                }
+                for (let d of ['true', 1, 'yes', {}, [], false, null, undefined, 0]) {
+                    let C = await t.call({ debug: d, funLog, platform: 123456, arch: '', onProgress: 5 })
+                    assert.strict.equal(C.stub, true)
+                }
+                assert.strict.deepStrictEqual(logs, [])
+            })
+
+            //K3: 回呼型鍵(onProgress、onTrace)給了而非函數視為未給(不轉傳), debug為true時警告; fetch為安全相關之K3例外(§10.5): 給了而非函數不視為未給, 原值轉傳(由fsEnsureBins拒收), 本層不警告; funLog給了而非函數視為未給, 警告改由console.warn輸出
+            it(`should warn for a callback key given as a non-function (not forwarded) and for a non-function funLog (console.warn), when debug is true, and forward a non-function fetch as given without a warning`, async function() {
+                let t = await setupRec('optCb')
+                let logs = []
+                let f = await t.call({ debug: true, funLog: (m) => logs.push(m), fetch: 'x', onProgress: 5, onTrace: {} })
+                for (let k of ['onProgress', 'onTrace']) {
+                    assert.ok(!Object.prototype.hasOwnProperty.call(f, k), `${k} must not be forwarded`)
+                }
+                assert.ok(Object.prototype.hasOwnProperty.call(f, 'fetch') && f.fetch === 'x', `a non-function fetch must be forwarded as given`)
+                assert.strict.deepStrictEqual(logs, [
+                    `[w-canvas WCanvas] invalid opt.onProgress: must be a function, using default (not set)`,
+                    `[w-canvas WCanvas] invalid opt.onTrace: must be a function, using default (not set)`,
+                ])
+                getOptReader.resetWarned()
+                let warns = await withWarns(async() => {
+                    await t.call({ debug: true, funLog: 'x' })
+                })
+                assert.strict.deepStrictEqual(warns, [`[w-canvas WCanvas] invalid opt.funLog: must be a function, using default console.warn`])
+            })
+
+            //V11、K3: 每鍵只讀一次(含onTrace: 事件通知與轉傳共用同一次讀取); 讀取拋錯之一般鍵(含回呼型)視為未給取預設, debug為true時警告
+            it(`should read each key once, and treat an unreadable general key or callback as not given`, async function() {
+                let t = await setupRec('optGetter')
+                let reads = {}
+                let values = { debug: true, funLog: () => {}, platform: 'win32', arch: 'x64', cacheDir: 'c', mirror: '', offline: false, fetch: () => {}, onProgress: () => {}, onTrace: () => {}, maxAttempts: 3, retryDelayMs: 1, stallMs: 1000, totalMs: 1000 }
+                let o = {}
+                for (let k of Object.keys(values)) {
+                    defGetter(o, k, () => {
+                        reads[k] = (reads[k] || 0) + 1
+                        return values[k]
+                    })
+                }
+                let err = await catchErr(() => t.W(o))
+                assert.ok(err && err.code === 'E_FWD_STOP', `the recording stub must be reached`)
+                assert.strict.deepStrictEqual(reads, Object.fromEntries(Object.keys(values).map((k) => [k, 1])))
+
+                //讀取拋錯: platform(一般鍵)取預設並警告, onProgress(回呼型)視為未給(fetch為K3例外, 讀取拋錯為E_ARG, 見下案)
+                getOptReader.resetWarned()
+                let logs = []
+                let infos = []
+                let o2 = {
+                    debug: true,
+                    funLog: (m, info) => {
+                        logs.push(m)
+                        infos.push({ ...info })
+                    },
+                }
+                for (let k of ['platform', 'onProgress']) {
+                    defGetter(o2, k, () => {
+                        throw new Error('boom')
+                    })
+                }
+                let n = t.fwds.length
+                let err2 = await catchErr(() => t.W(o2))
+                assert.ok(err2 && err2.code === 'E_FWD_STOP', `the recording stub must be reached: ${err2 && err2.message}`)
+                assert.ok(!Object.prototype.hasOwnProperty.call(t.fwds[n], 'onProgress'), `an unreadable callback must not be forwarded`)
+                assert.strict.deepStrictEqual(logs, [
+                    `[w-canvas WCanvas] invalid opt.platform: must be a non-empty string, using default ${process.platform}`,
+                    `[w-canvas WCanvas] invalid opt.onProgress: must be a function, using default (not set)`,
+                ])
+                assert.strict.deepStrictEqual(infos.map((v) => v.reason), ['unreadable', 'unreadable'])
+            })
+
+            //K3例外(轉傳給wsemi檢測之非回呼鍵): 讀取拋錯不得當成未給(offline被忽略會使離線部署誤連網), 於入口reject E_ARG(訊息不含原錯誤), 不連網、不取得
+            it(`should reject E_ARG at the entrance for an unreadable forwarded non-callback key, without reaching ensureBins`, async function() {
+                let t = await setupRec('optGetterArg')
+                for (let k of ['cacheDir', 'mirror', 'offline', 'fetch', 'maxAttempts', 'retryDelayMs', 'stallMs', 'totalMs']) {
+                    let o = { platform: 'win32', arch: 'x64' }
+                    defGetter(o, k, () => {
+                        throw new Error('SECRET-BOOM')
+                    })
+                    let n = t.fwds.length
+                    let err = await catchErr(() => t.W(o))
+                    assert.ok(err !== null && err.code === 'E_ARG', `${k}: ${err && err.code} ${err && err.message}`)
+                    assert.strict.equal(err.step, 'argument', k)
+                    assert.strict.equal(err.message, `invalid opt.${k}: must be a readable value`)
+                    assert.strict.equal(t.fwds.length, n, `${k}: ensureBins must not be reached`)
+                }
+            })
+
+            //funLog之副作用不影響本函數: 拋錯與回傳rejection之Promise皆忽略(不成為unhandledRejection)
+            it(`should ignore a throwing funLog and a funLog returning a rejected promise (no unhandled rejection)`, async function() {
+                let got = []
+                let onUnhandled = (r) => {
+                    got.push(r)
+                }
+                process.on('unhandledRejection', onUnhandled)
+                try {
+                    let t = await setupRec('optFunLog')
+                    await t.call({
+                        debug: true,
+                        funLog: () => {
+                            throw new Error('x')
+                        },
+                        platform: 5,
+                    })
+                    await t.call({
+                        debug: true,
+                        funLog: async() => {
+                            throw new Error('y')
+                        },
+                        arch: 5,
+                    })
+                    await new Promise((resolve) => setImmediate(resolve))
+                    await new Promise((resolve) => setImmediate(resolve)) //讓出事件迴圈後才斷言(rejection於其後才被回報)
+                }
+                finally {
+                    process.off('unhandledRejection', onUnhandled)
+                }
+                assert.ok(got.length === 0, `funLog rejections must be ignored`)
+            })
+
+        })
+
+        //V4、V8與K3例外: 本套件之兩個入口(WCanvas、WCanvas.ensureBins)皆讀K3例外之鍵(offline、mirror、cacheDir、fetch等, 其檢測由wsemi之fsEnsureBins負責), 屬「有嚴格鍵」之入口: opt給了(非undefined、null)而非一般物件或不可讀者reject E_ARG(step為argument, 訊息`invalid opt: must be a readable object`), 先於任何載入、下載、通知與放置; 兩入口之判定為同一份(src/checkOpt.mjs)
+        describe(`opt that is not a plain object (V4, V8): rejected by both entries`, function() {
+
+            //mkForms, 非一般物件之各形式(每次新建; 內含之offline: true等鍵若被讀取即會使結果改變)
+            let mkForms = () => {
+                class Opts {
+                    constructor() {
+                        this.offline = true
+                        this.mirror = ''
+                    }
+                }
+                let revoked = Proxy.revocable({}, {})
+                revoked.revoke()
+                return {
+                    'string': 'abc',
+                    'number': 5,
+                    'boolean': true,
+                    'bigint': 5n,
+                    'array': [],
+                    'array carrying offline': Object.assign([], { offline: true }),
+                    'function': Object.assign(() => {}, { offline: true }),
+                    'class instance': new Opts(),
+                    'map': new Map([['offline', true]]),
+                    'foreign prototype': Object.create({ offline: true }),
+                    'revoked proxy': revoked.proxy,
+                    'proxy throwing at getPrototypeOf': new Proxy({}, {
+                        getPrototypeOf() {
+                            throw new Error('SECRET-TRAP')
+                        },
+                    }),
+                }
+            }
+
+            //envClear, 清除環境變數W_BIN_CACHE、W_BIN_MIRROR、W_BIN_OFFLINE(不使結果隨本機環境而異)
+            let envClear = { W_BIN_CACHE: undefined, W_BIN_MIRROR: undefined, W_BIN_OFFLINE: undefined }
+
+            //noEffects, 未下載、未建快取夾、未放置
+            let noEffects = (t, title) => {
+                assert.strict.deepStrictEqual(fetched, [], `${title}: no network`)
+                assert.strict.deepStrictEqual(hits, [], `${title}: no server hit`)
+                assert.strict.equal(fs.existsSync(path.join(t.pkg.fdPkg, 'bin-cache')), false, `${title}: no cache folder`)
+                assert.strict.equal(fs.existsSync(t.pkg.fdRelease), false, `${title}: no placement`)
+            }
+
+            //入口拒收之全形式矩陣: 7種以上之非一般物件 × 兩個入口
+            it(`should reject E_ARG in WCanvas and WCanvas.ensureBins for every form of opt that is not a plain object or not readable, with the same code, step and message, before any download or placement`, async function() {
+                let t = await setup('nonPlain')
+                await withEnv(envClear, async() => {
+                    for (let [name, v] of Object.entries(mkForms())) {
+                        for (let [entry, run] of [['WCanvas', () => t.W(v)], ['WCanvas.ensureBins', () => t.W.ensureBins(v)]]) {
+                            let title = `${entry} with ${name}`
+                            let p = run()
+                            assert.ok(p && typeof p.then === 'function', `${title}: must return a promise (no synchronous throw)`)
+                            let err = await catchErr(() => p)
+                            assert.ok(err instanceof Error, `${title}: must reject with an Error`)
+                            assert.ok(err.code === 'E_ARG' && err.step === 'argument', `${title}: ${err.code} ${err.step} ${err.message}`)
+                            assert.ok(err.message === 'invalid opt: must be a readable object', `${title}: ${err.message}`)
+                            assert.ok(Object.prototype.propertyIsEnumerable.call(err, 'code') && Object.prototype.propertyIsEnumerable.call(err, 'step'), `${title}: code and step are own enumerable`)
+                        }
+                    }
+                })
+                noEffects(t, 'matrix')
+                assert.strict.deepStrictEqual(t.evs, [])
+            })
+
+            //一個預設之opt(undefined、null)與一般物件不受影響, 其餘合格之形式(原型為null)見後
+            //必列之案: 類別實例帶offline: true(1.0.59讀得到而不連網; 前一版之工作樹視為{}而連網)——兩入口皆reject, 不讀其任何鍵(含原型上之存取器), 不通知, 不連網
+            it(`should reject a class instance carrying offline: true in both entries instead of reading it or going online, reading none of its keys`, async function() {
+                let t = await setup('classOffline')
+                let reads = []
+                let evs = []
+                class Opts {
+                    constructor() {
+                        this.cacheDir = t.base.cacheDir
+                        this.mirror = ''
+                        this.platform = 'win32'
+                        this.arch = 'x64'
+                        this.onTrace = (e) => evs.push(e)
+                    }
+
+                    get offline() {
+                        reads.push('offline')
+                        return true
+                    }
+
+                    get debug() {
+                        reads.push('debug')
+                        return true
+                    }
+                }
+                Object.defineProperty(Opts.prototype, 'funLog', {
+                    get() {
+                        reads.push('funLog')
+                        return () => {}
+                    },
+                })
+                await withEnv(envClear, async() => {
+                    for (let [entry, run] of [['WCanvas', (o) => t.W(o)], ['WCanvas.ensureBins', (o) => t.W.ensureBins(o)]]) {
+                        let err = await catchErr(() => run(new Opts()))
+                        assert.ok(err !== null && err.code === 'E_ARG', `${entry}: ${err && err.code} ${err && err.message}`)
+                    }
+                })
+                assert.strict.deepStrictEqual(reads, [])
+                assert.strict.deepStrictEqual(evs, [])
+                noEffects(t, 'class instance')
+                assert.strict.equal(fs.existsSync(t.base.cacheDir), false, 'the cacheDir of the instance must not be used')
+            })
+
+            //V4: 原型為null之opt為一般物件, 兩入口照常可用
+            it(`should accept an opt whose prototype is null in both entries`, async function() {
+                let t = await setup('nullProto')
+                let mk = (o) => Object.assign(Object.create(null), o)
+                let C = await t.W(mk({ ...t.base }))
+                assert.strict.equal(C.stub, true)
+                let bins = await t.W.ensureBins(mk({ cacheDir: t.base.cacheDir, mirror: '', offline: true })) //快取已有: 離線亦可
+                assert.strict.equal(bins.canvas, path.join(t.base.cacheDir, fb.bundleId))
+                assert.strict.deepStrictEqual(hits, [urlPath]) //只首次下載一次
+            })
+
+            //V11: 存取器以原opt為this讀取(依this取值者不失效), 每鍵只讀一次; 以this是否為原opt決定離線, 若以他物為this則會連網
+            it(`should read an accessor with the given opt as this, once, in both entries (an accessor that depends on this still gives its value)`, async function() {
+                let t = await setup('accessorThis')
+                let origin = new WeakSet()
+                let reads = { WCanvas: 0, ensureBins: 0 }
+                let mk = (tag) => {
+                    let o = {
+                        platform: 'win32',
+                        arch: 'x64',
+                        cacheDir: t.base.cacheDir,
+                        mirror: '',
+                        get offline() {
+                            reads[tag]++
+                            return origin.has(this) //原opt為this才為離線
+                        },
+                    }
+                    origin.add(o)
+                    return o
+                }
+                let errW = await catchErr(() => t.W(mk('WCanvas')))
+                let errE = await catchErr(() => t.W.ensureBins(mk('ensureBins')))
+                assert.ok(errW !== null && errW.code === 'E_OFFLINE_MISSING', `WCanvas: ${errW && errW.code} ${errW && errW.message}`)
+                assert.ok(errE !== null && errE.code === 'E_OFFLINE_MISSING', `WCanvas.ensureBins: ${errE && errE.code} ${errE && errE.message}`)
+                assert.strict.deepStrictEqual(reads, { WCanvas: 1, ensureBins: 1 })
+                assert.strict.deepStrictEqual(fetched, [])
+                assert.strict.equal(fs.existsSync(t.pkg.fdRelease), false)
+            })
+
+            //V8: floatingManifestUrl會改變清單之信任錨、pkgRoot會改變套件根, 皆不轉傳亦不讀其值(存取器拋錯者不被觸發)
+            it(`should neither read nor forward floatingManifestUrl and pkgRoot of opt, in both entries`, async function() {
+                let t = await setup('notForwarded')
+                let reads = []
+                let mk = (o) => {
+                    for (let k of ['floatingManifestUrl', 'pkgRoot']) {
+                        Object.defineProperty(o, k, {
+                            get() {
+                                reads.push(k)
+                                throw new Error('SECRET-GETTER')
+                            },
+                            enumerable: true,
+                        })
+                    }
+                    return o
+                }
+                let bins = await t.W.ensureBins(mk({ cacheDir: t.base.cacheDir, mirror: '', offline: false }))
+                assert.strict.equal(bins.canvas, path.join(t.base.cacheDir, fb.bundleId))
+                let C = await t.W(mk({ ...t.base }))
+                assert.strict.equal(C.stub, true)
+                assert.strict.deepStrictEqual(reads, [])
+            })
+
+            //V11、V16: WCanvas.ensureBins之opt有存取器拋錯(不論哪個鍵)時reject E_ARG(固定訊息, 不含原錯誤), 不連網; 原版為原錯誤直接拋出(無code)
+            it(`should reject E_ARG in WCanvas.ensureBins when a key of opt is unreadable, without carrying the original error`, async function() {
+                let t = await setup('ensureUnreadable')
+                for (let k of ['offline', 'cacheDir', 'unknownKey']) {
+                    let o = { cacheDir: t.base.cacheDir, mirror: '', offline: false }
+                    Object.defineProperty(o, k, {
+                        get() {
+                            throw new Error('SECRET-BOOM')
+                        },
+                        enumerable: true,
+                    })
+                    let p = t.W.ensureBins(o)
+                    assert.ok(p && typeof p.then === 'function', `${k}: a promise`)
+                    let err = await catchErr(() => p)
+                    assert.ok(err !== null && err.code === 'E_ARG', `${k}: ${err && err.code} ${err && err.message}`)
+                    assert.ok(!err.message.includes('SECRET'), `${k}: the message must not carry the original error`)
+                }
+                noEffects(t, 'unreadable')
+            })
+
+            //V4、V8: 原型判定為一般物件而列舉自有鍵(ownKeys陷阱)或取描述子(getOwnPropertyDescriptor陷阱)時拋錯者視為不可讀: WCanvas.ensureBins reject E_ARG(固定訊息, 不含原錯誤), 不以空物件繼續(否則會忽略其offline: true而連網)
+            it(`should reject E_ARG in WCanvas.ensureBins when listing the own keys or reading a descriptor of opt throws, without carrying the original error nor continuing with an empty opt`, async function() {
+                let t = await setup('ensureTrap')
+                await withEnv(envClear, async() => {
+                    for (let trap of ['ownKeys', 'getOwnPropertyDescriptor']) {
+                        let o = new Proxy({ cacheDir: t.base.cacheDir, mirror: '', offline: true }, {
+                            [trap]() {
+                                throw new Error('SECRET-TRAP')
+                            },
+                        })
+                        let p = t.W.ensureBins(o)
+                        assert.ok(p && typeof p.then === 'function', `${trap}: a promise`)
+                        let err = await catchErr(() => p)
+                        assert.ok(err !== null && err.code === 'E_ARG' && err.step === 'argument', `${trap}: ${err && err.code} ${err && err.message}`)
+                        assert.ok(err.message === 'invalid opt: must be a readable object', `${trap}: ${err.message}`)
+                    }
+                })
+                noEffects(t, 'trap')
+            })
+
+            //§10.5: fetch為安全相關opt(決定如何連網), 給了而非函數不視為未給: 原值轉傳, 由fsEnsureBins拒收E_ARG(不改用全域fetch); null、undefined為未給
+            it(`should forward a fetch that is not a function as given so that fsEnsureBins rejects it with E_ARG in both entries, and treat null and undefined as not given`, async function() {
+                let t = await setup('fetchForms')
+                for (let v of ['x', 5, {}, [], true, '', 0, false]) {
+                    let errW = await catchErr(() => t.call({ fetch: v }))
+                    let errE = await catchErr(() => t.W.ensureBins({ cacheDir: t.base.cacheDir, mirror: '', offline: false, fetch: v }))
+                    for (let [entry, err] of [['WCanvas', errW], ['WCanvas.ensureBins', errE]]) {
+                        assert.ok(err !== null && err.code === 'E_ARG', `${entry} with fetch ${typeof v}: ${err && err.code} ${err && err.message}`)
+                        assert.ok(err.message.startsWith('fsEnsureBins: invalid opt.fetch:'), `${entry}: ${err.message}`)
+                    }
+                    assert.strict.equal(errW.message, errE.message)
+                }
+                noEffects(t, 'fetch forms')
+
+                //未給: 用全域fetch(此處為守門之fetch, 連本機假伺服器)
+                let C = await t.call({ fetch: null })
+                assert.strict.equal(C.stub, true)
+                assert.strict.deepStrictEqual(hits, [urlPath])
+                let bins = await t.W.ensureBins({ cacheDir: t.base.cacheDir, mirror: '', offline: false, fetch: undefined })
+                assert.strict.equal(bins.canvas, path.join(t.base.cacheDir, fb.bundleId))
+            })
+
+        })
+
     })
 
     describe(`platform branches`, function() {
@@ -417,6 +884,94 @@ describe(`WCanvas (fake bundle)`, function() {
             assert.strict.deepStrictEqual(fetched, [])
             assert.strict.equal(fs.existsSync(path.join(t.pkg.fdPkg, 'cache')), false)
             assert.strict.deepStrictEqual(fs.readdirSync(t.pkg.fdRelease), ['canvas.node']) //未放入dll
+        })
+
+        //自行編譯之canvas.node之判斷(跟進連結): 連結指向一般檔案者視為存在(以lstat回報連結、stat回報一般檔案模擬, 不依賴建立符號連結之權限); 資料夾與stat失敗(懸空連結)者視為無, reject E_PLATFORM
+        it(`should treat a link to a regular file as the own canvas.node (following links), and a folder or a dangling link as absent`, async function() {
+            let sameFile = (a, b) => typeof a === 'string' && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()
+            let asLink = { isFile: () => false, isSymbolicLink: () => true, isDirectory: () => false, size: 10 }
+
+            //連結→一般檔案: lstat回報連結, stat(真實)為一般檔案 → 視為存在而直接載入
+            let t1 = await setup('linkOk')
+            fs.mkdirSync(t1.pkg.fdRelease, { recursive: true })
+            let fp1 = path.join(t1.pkg.fdRelease, 'canvas.node')
+            fs.writeFileSync(fp1, 'SELF-BUILT')
+            let lstatOrig = fs.lstatSync
+            fs.lstatSync = function(f, ...rest) {
+                return sameFile(f, fp1) ? asLink : lstatOrig.call(this, f, ...rest)
+            }
+            let C = null
+            try {
+                C = await t1.call({ platform: 'linux', arch: 'x64' })
+            }
+            finally {
+                fs.lstatSync = lstatOrig
+            }
+            assert.strict.equal(C.stub, true)
+
+            //懸空連結: lstat回報連結而stat拋ENOENT → 視為無
+            let t2 = await setup('linkDangling')
+            fs.mkdirSync(t2.pkg.fdRelease, { recursive: true })
+            let fp2 = path.join(t2.pkg.fdRelease, 'canvas.node')
+            fs.writeFileSync(fp2, 'SELF-BUILT')
+            let statOrig = fs.statSync
+            fs.lstatSync = function(f, ...rest) {
+                return sameFile(f, fp2) ? asLink : lstatOrig.call(this, f, ...rest)
+            }
+            fs.statSync = function(f, ...rest) {
+                if (sameFile(f, fp2)) {
+                    throw Object.assign(new Error('ENOENT: dangling'), { code: 'ENOENT' })
+                }
+                return statOrig.call(this, f, ...rest)
+            }
+            let err2 = null
+            try {
+                err2 = await catchErr(() => t2.call({ platform: 'linux', arch: 'x64' }))
+            }
+            finally {
+                fs.lstatSync = lstatOrig
+                fs.statSync = statOrig
+            }
+            assert.strict.equal(err2 && err2.code, 'E_PLATFORM', err2 && err2.message)
+
+            //資料夾
+            let t3 = await setup('nodeIsFolder')
+            fs.mkdirSync(path.join(t3.pkg.fdRelease, 'canvas.node'), { recursive: true })
+            let err3 = await catchErr(() => t3.call({ platform: 'linux', arch: 'x64' }))
+            assert.strict.equal(err3 && err3.code, 'E_PLATFORM', err3 && err3.message)
+            assert.strict.deepStrictEqual(fetched, [])
+        })
+
+        //本套件不自寫檔案狀態判斷: WCanvas.mjs不匯入fs、不呼叫statSync, 判斷經wsemi之fsIsFile並跟進連結(followLink: true); 以去除註解後之識別字比對(專案無直接相依之JS解析器), 盲點寫法附自測
+        it(`should leave the file check of the own canvas.node to fsIsFile of wsemi with followLink, without importing fs nor calling statSync in WCanvas.mjs`, function() {
+            let strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').split(/\r?\n/).map((v) => v.replace(/(^|\s)\/\/.*$/, '')).join('\n')
+            let scan = (s) => {
+                let c = strip(s)
+                let r = []
+                if (/(\bfrom\s+|\brequire\s*\(\s*)['"`](node:)?fs(\/promises)?['"`]/.test(c)) {
+                    r.push('fs import')
+                }
+                if (/\b(statSync|lstatSync|fstatSync)\b/.test(c)) {
+                    r.push('stat')
+                }
+                return r
+            }
+
+            //盲點自測(掃描器先過): 匯入、具名匯入、解構別名、中括號字串、行註解、區塊註解、CRLF行尾、字串內之//
+            assert.strict.deepStrictEqual(scan(`import fs from 'fs'`), ['fs import'])
+            assert.strict.deepStrictEqual(scan(`import { statSync } from 'node:fs'`), ['fs import', 'stat'])
+            assert.strict.deepStrictEqual(scan(`const fs = require('fs')`), ['fs import'])
+            assert.strict.deepStrictEqual(scan(`let { statSync: st } = fs`), ['stat'])
+            assert.strict.deepStrictEqual(scan(`fs['statSync'](fp)`), ['stat'])
+            assert.strict.deepStrictEqual(scan(`// fs.statSync(fp)\n/* import fs from 'fs' */\nlet a = 1`), [])
+            assert.strict.deepStrictEqual(scan(`let a = 1 // statSync\r\nlet b = 2 // import fs from 'fs'\r\n`), [])
+            assert.strict.deepStrictEqual(scan(`let u = 'https://x'; fs.statSync(u)`), ['stat'])
+
+            let src = fs.readFileSync(path.resolve('./src/WCanvas.mjs'), 'utf8')
+            assert.strict.ok(src.length > 1000, `WCanvas.mjs must be scanned`)
+            assert.strict.deepStrictEqual(scan(src), [])
+            assert.strict.ok(/import\s+fsIsFile\s+from\s+'wsemi\/src\/fsIsFile\.mjs'/.test(src), `fsIsFile of wsemi must be imported`)
+            assert.strict.ok(/\bfsIsFile\([^{}]*,\s*\{\s*followLink:\s*true\s*\}\s*\)/.test(strip(src)), `fsIsFile must be called with followLink: true`)
         })
 
         //win32-x64之檢查值: 平台與架構皆依字串全等; 取預設時為本機值
@@ -489,18 +1044,47 @@ describe(`WCanvas (fake bundle)`, function() {
         })
 
         //放置後載入canvas失敗: E_CANVAS_LOAD(帶cause與canvas-load事件), 修正後同行程再呼叫可成功(不被快取之失敗所困)
-        it(`should reject E_CANVAS_LOAD when canvas cannot be loaded after the placement, and succeed on a later call in the same process once it can`, async function() {
+        //V20(2026-12-14裁4): 訊息不帶路徑與原生錯誤之message, 載入失敗之原因在結構欄位err.detail(結構欄位不在V20之限), 套件資料夾在err.dir; cause為不含路徑之固定詞彙(只留code)
+        it(`should reject E_CANVAS_LOAD when canvas cannot be loaded after the placement, with the reason in err.detail and the folder in err.dir (not in the message), and succeed on a later call in the same process once it can`, async function() {
             let t = await setup('loadFail')
             let err = await withEnv({ W_CANVAS_STUB_FAIL: '1' }, async() => {
                 return await catchErr(() => t.call())
             })
             assert.strict.equal(err && err.code, 'E_CANVAS_LOAD', err && err.message)
-            assert.strict.equal(err.cause.message, 'stub load failure')
-            assert.strict.equal(err.message.includes(t.pkg.fdCanvas) && err.message.includes('stub load failure'), true, err.message)
+            assert.strict.equal(err.detail, 'stub load failure')
+            assert.strict.equal(err.dir, t.pkg.fdCanvas)
+            assert.ok(Object.prototype.propertyIsEnumerable.call(err, 'detail') && Object.prototype.propertyIsEnumerable.call(err, 'dir'), 'detail and dir must be own enumerable fields')
+            assert.ok(err.cause instanceof Error && err.cause.message === 'operation failed' && err.cause.code === undefined, 'cause must be the path-free fixed vocabulary')
+            assert.ok(!err.message.includes(t.pkg.fdCanvas) && !err.message.includes('stub load failure'), 'the message must carry neither the folder nor the native message')
+            assert.strict.deepStrictEqual(leaksOf(err.message), [], err.message)
             assert.strict.deepStrictEqual({ ...t.evs[t.evs.length - 1] }, { type: 'canvas-load', ok: false, code: null })
             assert.strict.deepStrictEqual(hashesOf(t.pkg.fdRelease), want()) //放置已完成(載入失敗與放置無關)
             let C = await t.call()
             assert.strict.equal(C.stub, true)
+        })
+
+        //E_CANVAS_LOAD之訊息(V20, 裁4): 括號內為載入錯誤之code(須為英數與底線之固定詞彙, 無code或形狀不合者為'error'), 不帶原生message與路徑; 原生message(非Error之丟出值則為其字串)在err.detail; cause為固定詞彙(有合格code者附code, 否則只有operation failed); canvas-load事件之code(onTrace之欄位不變)仍為原錯誤之code(無則null)
+        it(`should word the E_CANVAS_LOAD message with a path-free code only, and carry what the load threw in err.detail (an error with a code, one without, an odd code, a path in the native message, a thrown string, a thrown null)`, async function() {
+            let cases = [
+                { tag: 'withCode', src: `let e = new Error('dlopen failed here'); e.code = 'ERR_DLOPEN_FAILED'; throw e`, code: 'ERR_DLOPEN_FAILED', detail: () => 'dlopen failed here', evCode: 'ERR_DLOPEN_FAILED', cause: ['operation failed (code ERR_DLOPEN_FAILED)', 'ERR_DLOPEN_FAILED'] },
+                { tag: 'noCode', src: `throw new Error('no code here')`, code: 'error', detail: () => 'no code here', evCode: null, cause: ['operation failed', undefined] },
+                { tag: 'oddCode', src: `let e = new Error('odd'); e.code = 'C:\\\\secret\\\\x.node'; throw e`, code: 'error', detail: () => 'odd', evCode: 'C:\\secret\\x.node', cause: ['operation failed', undefined] },
+                { tag: 'pathInMessage', src: `throw new Error('cannot open ' + __dirname + '/build/Release/canvas.node')`, code: 'error', detail: (t) => `cannot open ${t.pkg.fdCanvas.replace(/\\/g, '/')}/build/Release/canvas.node`, evCode: null, cause: ['operation failed', undefined] },
+                { tag: 'thrownString', src: `throw 'plain failure'`, code: 'error', detail: () => 'plain failure', evCode: null, cause: ['operation failed', undefined] },
+                { tag: 'thrownNull', src: `throw null`, code: 'error', detail: () => 'null', evCode: null, cause: ['operation failed', undefined] },
+            ]
+            for (let c of cases) {
+                let t = await setup(`loadMsg-${c.tag}`)
+                fs.writeFileSync(path.join(t.pkg.fdCanvas, 'index.js'), `'use strict'\n${c.src}\n`)
+                let err = await catchErr(() => t.call())
+                assert.strict.equal(err && err.code, 'E_CANVAS_LOAD', `${c.tag}: ${err && err.message}`)
+                assert.strict.equal(err.message, `w-canvas: canvas could not be loaded (${c.code}). The reason is in err.detail.`)
+                assert.strict.deepStrictEqual(leaksOf(err.message), [], `${c.tag}: ${err.message}`)
+                assert.ok(String(err.detail).replace(/\\/g, '/') === c.detail(t).replace(/\\/g, '/'), `${c.tag}: detail`)
+                assert.strict.equal(err.dir, t.pkg.fdCanvas)
+                assert.ok(err.cause instanceof Error && err.cause.message === c.cause[0] && err.cause.code === c.cause[1], `${c.tag}: cause must be the fixed vocabulary`)
+                assert.strict.deepStrictEqual({ ...t.evs[t.evs.length - 1] }, { type: 'canvas-load', ok: false, code: c.evCode })
+            }
         })
 
         //第二次: 快取命中(不下載、不解出)、放置全略過(各檔仍為同一檔案, 未被重寫)
@@ -592,7 +1176,92 @@ describe(`WCanvas (fake bundle)`, function() {
             assert.strict.equal(err.installed, '3.1.0')
             assert.strict.equal(err.expected, '3.2.3')
             assert.strict.equal(err.message.includes('3.1.0') && err.message.includes('3.2.3'), true, err.message)
+            //V20(裁4): 訊息保留兩個版本號與處置, 不帶canvas套件資料夾之路徑(改在結構欄位err.dir)
+            assert.strict.equal(err.message, 'w-canvas: canvas 3.1.0 is installed, but the prebuilt files of this w-canvas are for canvas 3.2.3. Install canvas 3.2.3 exactly (w-canvas pins that version; check overrides, resolutions or a hoisted canvas of another version).')
+            assert.strict.deepStrictEqual(leaksOf(err.message), [], err.message)
+            assert.strict.equal(err.dir, t.pkg.fdCanvas)
+            assert.ok(Object.prototype.propertyIsEnumerable.call(err, 'dir'), 'dir must be an own enumerable field')
             assert.strict.equal(fs.existsSync(t.pkg.fdRelease), false)
+        })
+
+        //錯誤物件(wsemi之genErr): Error之實例, code與附加欄位為自有可列舉屬性, cause為自有不可列舉屬性(同原生之new Error(msg, { cause }))
+        it(`should give the errors the native shape: an Error with own enumerable code and fields, and cause as an own non-enumerable property (E_PLATFORM, E_VERSION, E_CANVAS_LOAD)`, async function() {
+            let shape = (err, code, fields, hasCause) => {
+                assert.ok(err instanceof Error, `${code}: instance of Error`)
+                assert.strict.equal(err.code, code)
+                assert.ok(Object.prototype.propertyIsEnumerable.call(err, 'code'), `${code}: code must be enumerable`)
+                for (let [k, v] of Object.entries(fields)) {
+                    assert.ok(Object.prototype.propertyIsEnumerable.call(err, k) && err[k] === v, `${code}.${k}`)
+                }
+                assert.strict.equal(Object.prototype.hasOwnProperty.call(err, 'cause'), hasCause, `${code}: own cause`)
+                if (hasCause) {
+                    assert.ok(!Object.prototype.propertyIsEnumerable.call(err, 'cause'), `${code}: cause must not be enumerable`)
+                }
+                assert.ok(!Object.keys(err).includes('stack') && !Object.keys(err).includes('message'), `${code}: message and stack stay non-enumerable`)
+            }
+            let t1 = await setup('shapePlat')
+            shape(await catchErr(() => t1.call({ platform: 'linux', arch: 'x64' })), 'E_PLATFORM', { platform: 'linux', arch: 'x64' }, false)
+            let t2 = await setup('shapeVer', { stubVersion: '3.1.0' })
+            shape(await catchErr(() => t2.call()), 'E_VERSION', { installed: '3.1.0', expected: '3.2.3', dir: t2.pkg.fdCanvas }, false)
+            let t3 = await setup('shapeLoad')
+            let errLoad = await withEnv({ W_CANVAS_STUB_FAIL: '1' }, async() => {
+                return await catchErr(() => t3.call())
+            })
+            shape(errLoad, 'E_CANVAS_LOAD', { detail: 'stub load failure', dir: t3.pkg.fdCanvas }, true)
+            assert.ok(errLoad.cause instanceof Error && errLoad.cause.message === 'operation failed') //固定詞彙(V20)
+        })
+
+        //canvas套件之package.json經wsemi之fsReadJson讀取: 無法解析(非JSON、為null)者視為找不到canvas套件, 於下載前reject E_CANVAS_MISSING
+        it(`should reject E_CANVAS_MISSING before downloading when the package.json of canvas is not valid JSON or is null`, async function() {
+            for (let text of ['{not json', 'null', '']) {
+                let t = await setup('badPkgJson')
+                fs.writeFileSync(path.join(t.pkg.fdCanvas, 'package.json'), text)
+                let err = await catchErr(() => t.call())
+                assert.strict.equal(err && err.code, 'E_CANVAS_MISSING', `${JSON.stringify(text)}: ${err && err.message}`)
+                assert.strict.deepStrictEqual(fetched, [])
+                assert.strict.deepStrictEqual(hits, [])
+            }
+        })
+
+        //Node自身解析canvas/package.json時會先拒收非物件之內容(ERR_INVALID_PACKAGE_CONFIG, 上案走此路); 本案以替身模擬「解析成功後, fsReadJson讀得之內容不是物件」(檔案於解析後被換掉、截斷或讀取失敗): 一樣視為找不到canvas套件, 於下載前reject E_CANVAS_MISSING, 不當作版本'undefined'繼續
+        it(`should reject E_CANVAS_MISSING before downloading when the package.json of canvas resolves but is read as something other than an object (array, number, null, string, broken JSON, read error)`, async function() {
+            let readOrig = fs.readFileSync
+            let sameFile = (a, b) => path.resolve(String(a)).toLowerCase() === path.resolve(b).toLowerCase()
+            let reads = [['array', '[1]'], ['number', '5'], ['null', 'null'], ['string', '"a"'], ['broken', '{not json'], ['readError', new Error('read failed')]]
+            for (let [tag, fake] of reads) {
+                let t = await setup(`nonObjPkgJson-${tag}`)
+                let fp = path.join(t.pkg.fdCanvas, 'package.json')
+                let n = 0
+                fs.readFileSync = function(f, ...args) {
+                    if (typeof f === 'string' && sameFile(f, fp)) {
+                        n++
+                        if (fake instanceof Error) {
+                            throw fake
+                        }
+                        return fake
+                    }
+                    return readOrig.call(this, f, ...args)
+                }
+                let err = null
+                try {
+                    err = await catchErr(() => t.call())
+                }
+                finally {
+                    fs.readFileSync = readOrig
+                }
+                assert.strict.equal(n, 1, `${tag}: the package.json of canvas is read once by fsReadJson`)
+                assert.strict.equal(err && err.code, 'E_CANVAS_MISSING', `${tag}: ${err && err.message}`)
+                assert.strict.deepStrictEqual(fetched, [])
+                assert.strict.deepStrictEqual(hits, [])
+            }
+        })
+
+        //fsReadJson去除UTF-8之BOM: canvas套件之package.json帶BOM(部分編輯器存檔所致)時照常讀取版本, 不被誤判為找不到canvas套件
+        it(`should read the version from a package.json of canvas that starts with a UTF-8 BOM`, async function() {
+            let t = await setup('bomPkgJson')
+            fs.writeFileSync(path.join(t.pkg.fdCanvas, 'package.json'), `\u{FEFF}${JSON.stringify({ name: 'canvas', version: '3.2.3', main: 'index.js' })}`)
+            let C = await t.call()
+            assert.strict.equal(C.stub, true)
         })
 
         //同行程內同時多次呼叫: 共用同一次放置(每檔只放置一次), 皆成功並得同一匯出
@@ -834,10 +1503,13 @@ describe(`WCanvas (fake bundle)`, function() {
                 fs.chmodSync(fpDll, 0o666)
             }
             assert.strict.equal(err && err.code, 'E_BIN_LOCKED', err && err.message)
-            assert.strict.equal(err.target, fpDll)
+            assert.strict.equal(err.target, fpDll) //路徑在結構欄位, 不在訊息(V20, 裁4)
             assert.strict.equal(err.file, 'build/Release/liba-1.dll')
             assert.strict.equal(/EPERM|EACCES|EBUSY/.test(err.message), true, err.message)
-            assert.strict.equal(err.message.includes(fpDll) && /in use/.test(err.message) && /Stop every process/.test(err.message), true, err.message)
+            assert.ok(/in use/.test(err.message) && /Stop every process that has loaded canvas/.test(err.message), 'the reason and what to do must stay in the message')
+            assert.ok(err.message.includes(err.file), 'the group-relative path stays in the message')
+            assert.ok(!err.message.includes(fpDll), 'the message must not carry the target path')
+            assert.strict.deepStrictEqual(leaksOf(err.message), [], err.message)
             assert.strict.equal(fs.readFileSync(fpDll, 'utf8'), 'old-version')
             assert.strict.equal(fs.readdirSync(m.fdRelease).some((n) => n.endsWith('.tmp')), false)
         })
@@ -877,6 +1549,271 @@ describe(`WCanvas (fake bundle)`, function() {
             assert.strict.equal(err && err.code, 'E_COPY', err && err.message)
             assert.strict.equal(/writable/.test(err.message), true, err.message)
             assert.strict.equal(err.file !== undefined && err.target !== undefined, true)
+            assert.ok(!err.message.includes(err.target) && !err.message.includes(path.dirname(err.target)), 'the message must not carry the target path')
+            assert.strict.deepStrictEqual(leaksOf(err.message), [], err.message)
+        })
+
+        //各失敗之欄位(契約): code、step、file、target、cause(cause為自有不可列舉), 失敗時不留暫存檔
+        it(`should give E_HASH_MISMATCH, E_BIN_LOCKED and E_COPY their step, file, target and cause (cause not enumerable), and leave no temp file`, async function() {
+            let noTmp = (fd) => {
+                assert.strict.equal(fs.readdirSync(fd).some((n) => n.endsWith('.tmp')), false)
+            }
+            let idxDll = (files) => files.findIndex((f) => f.path.endsWith('liba-1.dll'))
+
+            //E_HASH_MISMATCH(V20, 裁4): 訊息只寫組內相對路徑, 不帶來源路徑、sha256與大小; 來源路徑在source, 期望值在expected{ sha256, size }, 實得值在actual{ sha256, size }(結構欄位); 無target與cause
+            let m1 = mk('fieldsMismatch')
+            await placeBins(m1.files, m1.fdTar)
+            fs.writeFileSync(path.join(m1.fdRelease, 'liba-1.dll'), 'old')
+            let bad = m1.files.map((f) => ({ ...f }))
+            let i1 = idxDll(bad)
+            fs.writeFileSync(bad[i1].from, Buffer.alloc(bad[i1].size, 7))
+            let e1 = await catchErr(() => placeBins(bad, m1.fdTar))
+            assert.strict.equal(e1 && e1.code, 'E_HASH_MISMATCH', e1 && e1.message)
+            assert.strict.equal(e1.step, 'place')
+            assert.strict.equal(e1.file, 'build/Release/liba-1.dll')
+            assert.ok(!e1.message.includes(bad[i1].sha256) && !e1.message.includes(bad[i1].from) && !e1.message.includes(`${bad[i1].size} bytes`), 'the message must carry neither the sha256, the size nor the source path')
+            assert.strict.equal(e1.message, `w-canvas: the copy of ${bad[i1].path} does not match the manifest (the source changed after it was verified)`)
+            assert.strict.deepStrictEqual(leaksOf(e1.message), [], e1.message)
+            assert.strict.equal(e1.source, bad[i1].from)
+            assert.strict.deepStrictEqual(e1.expected, { sha256: bad[i1].sha256, size: bad[i1].size })
+            assert.strict.deepStrictEqual(e1.actual, { sha256: sha256Of(Buffer.alloc(bad[i1].size, 7)), size: bad[i1].size })
+            assert.ok(['source', 'expected', 'actual'].every((k) => Object.prototype.propertyIsEnumerable.call(e1, k)), 'source, expected and actual must be own enumerable fields')
+            assert.ok(!Object.prototype.hasOwnProperty.call(e1, 'target') && !Object.prototype.hasOwnProperty.call(e1, 'cause'))
+            noTmp(m1.fdRelease)
+
+            //E_BIN_LOCKED
+            let m2 = mk('fieldsLocked')
+            await placeBins(m2.files, m2.fdTar)
+            let fpDll = path.join(m2.fdRelease, 'liba-1.dll')
+            fs.writeFileSync(fpDll, 'old-version')
+            fs.chmodSync(fpDll, 0o444)
+            let e2 = null
+            try {
+                e2 = await catchErr(() => placeBins(m2.files, m2.fdTar, { attempts: 2, delayMs: 1 }))
+            }
+            finally {
+                fs.chmodSync(fpDll, 0o666)
+            }
+            assert.strict.equal(e2 && e2.code, 'E_BIN_LOCKED', e2 && e2.message)
+            assert.strict.deepStrictEqual([e2.step, e2.file, e2.target], ['place', 'build/Release/liba-1.dll', fpDll])
+            assert.ok(['EPERM', 'EACCES', 'EBUSY'].includes(e2.cause && e2.cause.code), `cause: ${e2.cause && e2.cause.code}`)
+            assert.ok(Object.prototype.hasOwnProperty.call(e2, 'cause') && !Object.prototype.propertyIsEnumerable.call(e2, 'cause'), `cause must be an own non-enumerable property`)
+            assert.ok(['code', 'step', 'file', 'target'].every((k) => Object.keys(e2).includes(k)))
+            let f2 = m2.files[idxDll(m2.files)]
+            assert.ok(e2.message.startsWith(`w-canvas: cannot replace ${f2.path} (${e2.cause.code}): the file differs from the expected one but it is in use or protected. `), e2.message)
+            assert.ok(!e2.message.includes(f2.sha256) && !e2.message.includes(fpDll), 'the message must carry neither the sha256 nor the target path')
+            assert.strict.deepStrictEqual(leaksOf(e2.message), [], e2.message)
+            assert.strict.deepStrictEqual(e2.expected, { sha256: f2.sha256, size: f2.size }) //期望值在結構欄位
+            assert.ok(Object.prototype.propertyIsEnumerable.call(e2, 'expected'), 'expected must be an own enumerable field')
+            assert.strict.equal(e2.cause.message, `operation failed (code ${e2.cause.code})`) //cause為固定詞彙, 不含路徑
+            noTmp(m2.fdRelease)
+
+            //E_COPY: 目標根為一般檔
+            let m3 = mk('fieldsCopy')
+            let fpFile = path.join(m3.fd, 'afile')
+            fs.writeFileSync(fpFile, 'x')
+            let e3 = await catchErr(() => placeBins(m3.files, fpFile))
+            assert.strict.equal(e3 && e3.code, 'E_COPY', e3 && e3.message)
+            assert.strict.deepStrictEqual([e3.step, e3.file], ['place', m3.files[idxDll(m3.files)].path])
+            assert.strict.equal(e3.target, path.join(fpFile, ...m3.files[idxDll(m3.files)].path.split('/')))
+            assert.ok(e3.cause instanceof Error && typeof e3.cause.code === 'string', `cause: ${e3.cause}`)
+            assert.ok(Object.prototype.hasOwnProperty.call(e3, 'cause') && !Object.prototype.propertyIsEnumerable.call(e3, 'cause'), `cause must be an own non-enumerable property`)
+            assert.ok(e3.message.includes(e3.cause.code), e3.message)
+            let f3 = m3.files[idxDll(m3.files)]
+            //V20(裁4): 訊息只有組內相對路徑與code, 不帶目標資料夾之路徑與原錯誤之message; cause為固定詞彙(operation failed加code)
+            assert.strict.equal(e3.message, `w-canvas: cannot place ${f3.path} (${e3.cause.code}). The canvas package folder must be writable at the first call (or copy canvas.node and the dlls into it beforehand).`)
+            assert.ok(!e3.message.includes(e3.target) && !e3.message.includes(path.dirname(e3.target)), 'the message must not carry the target path')
+            assert.strict.deepStrictEqual(leaksOf(e3.message), [], e3.message)
+            assert.strict.equal(e3.cause.message, `operation failed (code ${e3.cause.code})`)
+        })
+
+        //E_COPY之訊息(V20, 裁4): 原錯誤無code或code不是英數底線之固定詞彙時括號內為'error', 不帶原錯誤之message與路徑; cause為固定詞彙(無合格code者只有operation failed, 無code欄位); 暫存檔複製拋出無code之錯誤(以替身模擬), 目標不被改、不留暫存檔
+        it(`should word the E_COPY message with error in place of the code when the original error has none or an odd one, without its message nor any path`, async function() {
+            for (let c of [
+                { tag: 'noCode', mk: () => new Error('boom without a code') },
+                { tag: 'oddCode', mk: () => Object.assign(new Error('boom with an odd code'), { code: 'C:\\secret\\place' }) },
+                { tag: 'longCode', mk: () => Object.assign(new Error('boom with a long code'), { code: 'E'.repeat(65) }) },
+                { tag: 'numberCode', mk: () => Object.assign(new Error('boom with a number code'), { code: 5 }) },
+            ]) {
+                let m = mk(`copyNoCode-${c.tag}`)
+                let copyOrig = fs.promises.copyFile
+                fs.promises.copyFile = async() => {
+                    throw c.mk()
+                }
+                let err = null
+                try {
+                    err = await catchErr(() => placeBins(m.files, m.fdTar))
+                }
+                finally {
+                    fs.promises.copyFile = copyOrig
+                }
+                assert.strict.equal(err && err.code, 'E_COPY', `${c.tag}: ${err && err.message}`)
+                let f = m.files.find((v) => !v.path.endsWith('.node')) //canvas.node最後放置, 先放之檔即第一個失敗者
+                assert.strict.equal(err.file, f.path)
+                assert.strict.equal(err.message, `w-canvas: cannot place ${f.path} (error). The canvas package folder must be writable at the first call (or copy canvas.node and the dlls into it beforehand).`, c.tag)
+                assert.ok(err.cause instanceof Error && err.cause.message === 'operation failed' && err.cause.code === undefined, `${c.tag}: cause must be the fixed vocabulary without a code`)
+                assert.ok(!Object.prototype.propertyIsEnumerable.call(err, 'cause'), `${c.tag}: cause must not be enumerable`)
+                assert.strict.equal(fs.readdirSync(m.fdRelease).some((n) => n.endsWith('.tmp')), false)
+            }
+        })
+
+        //busyRun, 目標與期望不符且更名一律回EBUSY: 回傳{ err, renames(更名次數), sleeps(重試前之等待所要求之毫秒序列) }; 計時器改為立即觸發(只記錄所要求之毫秒), 不實際等待
+        let busyRun = async(opt) => {
+            let m = mk('busyRun')
+            await placeBins(m.files, m.fdTar)
+            fs.writeFileSync(path.join(m.fdRelease, 'liba-1.dll'), 'old-version')
+            let renames = 0
+            let sleeps = []
+            let renameOrig = fs.promises.rename
+            let timeoutOrig = globalThis.setTimeout
+            fs.promises.rename = async() => {
+                renames++
+                let err = new Error('EBUSY: resource busy or locked, rename')
+                err.code = 'EBUSY'
+                throw err
+            }
+            globalThis.setTimeout = (fun, ms, ...rest) => {
+                sleeps.push(ms)
+                return timeoutOrig(fun, 0, ...rest)
+            }
+            let err = null
+            try {
+                err = await catchErr(() => placeBins(m.files, m.fdTar, opt))
+            }
+            finally {
+                fs.promises.rename = renameOrig
+                globalThis.setTimeout = timeoutOrig
+            }
+            return { err, renames, sleeps }
+        }
+
+        //attempts(整數, 數字字串轉為數值)與delayMs(有限非負數, 數字字串轉為數值)給了而非預期者取預設5與100; 第n次失敗後等待delayMs乘n毫秒
+        it(`should take attempts as an integer of at least 1 and delayMs as a non-negative number (numeric strings converted), otherwise the defaults 5 and 100, sleeping delayMs times the attempt number`, async function() {
+            let cases = [
+                [{}, 5, [100, 200, 300, 400]],
+                [{ attempts: 3, delayMs: 7 }, 3, [7, 14]],
+                [{ attempts: '2', delayMs: '150' }, 2, [150]],
+                [{ attempts: ' 4 ', delayMs: ' 20.5 ' }, 4, [20.5, 41, 61.5]],
+                [{ attempts: 1, delayMs: 0 }, 1, []],
+                [{ attempts: 3, delayMs: 0 }, 3, [0, 0]],
+                [{ attempts: 3, delayMs: '0' }, 3, [0, 0]],
+            ]
+            for (let bad of [0, -1, 1.5, true, NaN, 'x', '', [], null, 3n, {}]) {
+                cases.push([{ attempts: bad }, 5, [100, 200, 300, 400]])
+            }
+            for (let bad of [-1, NaN, Infinity, 'x', '', true, [], null, 3n, {}]) {
+                cases.push([{ attempts: 3, delayMs: bad }, 3, [100, 200]])
+            }
+            for (let [opt, renames, sleeps] of cases) {
+                let r = await busyRun(opt)
+                let title = `${Object.entries(opt).map(([k, v]) => `${k}=${typeof v === 'bigint' ? `${v}n` : JSON.stringify(v)}`).join(',')}`
+                assert.strict.equal(r.err && r.err.code, 'E_BIN_LOCKED', `${title}: ${r.err && r.err.message}`)
+                assert.strict.equal(r.renames, renames, title)
+                assert.strict.deepStrictEqual(r.sleeps, sleeps, title)
+            }
+        })
+
+        //重試前須等待: 下一次更名只在所要求之等待(計時器)觸發後才進行, 不於等待期間提前重試(計時器改為由測試手動放行, 只攔截本案專用之毫秒值, 其餘照常)
+        it(`should not retry the rename before the requested wait has elapsed, one wait of delayMs times the attempt number before each next attempt`, async function() {
+            let m = mk('busyWait')
+            await placeBins(m.files, m.fdTar)
+            fs.writeFileSync(path.join(m.fdRelease, 'liba-1.dll'), 'old-version')
+            let renames = 0
+            let held = []
+            let renameOrig = fs.promises.rename
+            let timeoutOrig = globalThis.setTimeout
+            let pause = (ms) => new Promise((resolve) => {
+                timeoutOrig(resolve, ms)
+            })
+            let until = async(cond) => {
+                for (let i = 0; i < 400 && !cond(); i++) {
+                    await pause(5)
+                }
+                assert.ok(cond(), `condition not reached: renames ${renames}, held ${JSON.stringify(held.map((h) => h.ms))}`)
+            }
+            fs.promises.rename = async() => {
+                renames++
+                let err = new Error('EBUSY: resource busy or locked, rename')
+                err.code = 'EBUSY'
+                throw err
+            }
+            globalThis.setTimeout = (fun, ms, ...rest) => {
+                if (ms === 1234 || ms === 2468) { //本案專用之等待毫秒(delayMs 1234 乘第1、2次)
+                    held.push({ fun, ms })
+                    return { unref() {} }
+                }
+                return timeoutOrig(fun, ms, ...rest)
+            }
+            let err = null
+            try {
+                let run = catchErr(() => placeBins(m.files, m.fdTar, { attempts: 3, delayMs: 1234 }))
+                await until(() => held.length === 1)
+                await pause(60) //等待未放行期間不得再更名
+                assert.strict.deepStrictEqual([renames, held.map((h) => h.ms)], [1, [1234]])
+                held[0].fun()
+                await until(() => held.length === 2)
+                await pause(60)
+                assert.strict.deepStrictEqual([renames, held.map((h) => h.ms)], [2, [1234, 2468]])
+                held[1].fun()
+                err = await run
+            }
+            finally {
+                fs.promises.rename = renameOrig
+                globalThis.setTimeout = timeoutOrig
+                for (let h of held) {
+                    h.fun() //放行殘留之等待, 不使測試懸置
+                }
+            }
+            assert.strict.equal(err && err.code, 'E_BIN_LOCKED', err && err.message)
+            assert.strict.equal(renames, 3)
+        })
+
+        //trace給了而非函數視為未給(不通知、不拋錯)
+        it(`should ignore a trace that is not a function`, async function() {
+            for (let v of ['x', 5, {}, [], null, true]) {
+                let m = mk('traceBad')
+                let r = await placeBins(m.files, m.fdTar, { trace: v })
+                assert.strict.deepStrictEqual(r, { total: 3, copied: 3, skipped: 0, exists: 0 })
+            }
+        })
+
+        //暫存檔雜湊之讀取失敗: 帶原錯誤碼之cause; 占用類(EBUSY、EPERM)且目標存在而不符者E_BIN_LOCKED, 其餘E_COPY; 目標不被改、不留暫存檔
+        it(`should map a failed read of the temp file for its hash to E_BIN_LOCKED (busy-type code and a differing target) or E_COPY, keeping the code in cause`, async function() {
+            for (let [code, want] of [['EIO', 'E_COPY'], ['ENOENT', 'E_COPY'], ['EBUSY', 'E_BIN_LOCKED'], ['EPERM', 'E_BIN_LOCKED']]) {
+                let m = mk('hashRead')
+                await placeBins(m.files, m.fdTar)
+                let fpDll = path.join(m.fdRelease, 'liba-1.dll')
+                fs.writeFileSync(fpDll, 'old-version')
+                let orig = fs.createReadStream
+                fs.createReadStream = function(fp, ...rest) {
+                    if (String(fp).endsWith('.tmp')) {
+                        return new Readable({
+                            read() {
+                                this.destroy(Object.assign(new Error(`${code}: read failed`), { code }))
+                            },
+                        })
+                    }
+                    return orig.call(this, fp, ...rest)
+                }
+                let err = null
+                try {
+                    err = await catchErr(() => placeBins(m.files, m.fdTar))
+                }
+                finally {
+                    fs.createReadStream = orig
+                }
+                assert.strict.equal(err && err.code, want, `${code}: ${err && err.message}`)
+                assert.ok(err.cause instanceof Error && err.cause.code === code, `${code}: cause ${err.cause && err.cause.code}`)
+                assert.strict.deepStrictEqual([err.step, err.file, err.target], ['place', 'build/Release/liba-1.dll', fpDll], code)
+                assert.ok(err.message.includes(code), `${code}: ${err.message}`)
+                assert.strict.equal(err.cause.message, `operation failed (code ${code})`, code) //wsemi之固定詞彙(不含路徑), 原樣為cause之message
+                //V20(裁4): 訊息只有組內相對路徑與code(括號內), 不帶目標路徑與原錯誤之message
+                assert.ok(err.message.includes(`${err.file} (${code})`), `${code}: ${err.message}`)
+                assert.ok(!err.message.includes(fpDll) && !err.message.includes('read failed'), `${code}: the message must carry neither the target path nor the native message`)
+                assert.strict.deepStrictEqual(leaksOf(err.message), [], `${code}: ${err.message}`)
+                assert.strict.equal(fs.readFileSync(fpDll, 'utf8'), 'old-version', code)
+                assert.strict.equal(fs.readdirSync(m.fdRelease).some((n) => n.endsWith('.tmp')), false, code)
+            }
         })
 
     })

@@ -135,15 +135,30 @@ fs.writeFileSync('./demo.png', canvas.toBuffer('image/png'))
   ```
 - 支援平台:本版只支援 `win32-x64`。其他平台若 `canvas` 自身之 `build/Release/canvas.node` 已存在(例如自行編譯),`WCanvas()` 直接載入它(不下載、不放置);否則 reject `E_PLATFORM`。
 - 版本綁定:預建檔須與 `canvas` 之 JavaScript 同版,本套件之 `dependencies` 釘選 `canvas` 之確切版本(目前 `3.2.3`),升版時 `canvas`、`bin/manifest.json` 一起改。已安裝之 `canvas` 版本與清單不同(例如專案以 `overrides` 強制其他版本)時 reject `E_VERSION`。
-- Windows 換版注意:`canvas.node` 與其 dll 被行程載入後無法覆蓋。本套件換版(清單內容不同)後,須先結束所有已載入舊版 `canvas` 之行程(node 服務、pm2、排程等)再呼叫,否則 reject `E_BIN_LOCKED`,訊息寫明被占用之檔與處置;已載入之行程不受影響。
+- Windows 換版注意:`canvas.node` 與其 dll 被行程載入後無法覆蓋。本套件換版(清單內容不同)後,須先結束所有已載入舊版 `canvas` 之行程(node 服務、pm2、排程等)再呼叫,否則 reject `E_BIN_LOCKED`,訊息寫明被占用之檔(組內相對路徑)與處置,目標檔之絕對路徑在 `err.target`;已載入之行程不受影響。
 - 錯誤皆為帶 `code` 之 Error:`E_PLATFORM`、`E_CANVAS_MISSING`(找不到 `canvas` 套件)、`E_VERSION`、`E_BIN_LOCKED`、`E_COPY`(無法寫入 `canvas` 套件資料夾)、`E_CANVAS_LOAD`(放置後載入 `canvas` 失敗),以及取得預建檔時之 `E_OFFLINE_MISSING`、`E_HASH_MISMATCH`、`E_SIZE_MISMATCH`、`E_EXTRACT`、`E_MANIFEST`、`E_ARG`、`E_NETWORK`、`E_HTTP`、`E_TIMEOUT` 等。
-- 其他選項(皆為 `WCanvas(opt)`):`cacheDir`、`mirror`、`offline`、`fetch`、`onProgress`、`onTrace`、`maxAttempts`、`retryDelayMs`、`stallMs`、`totalMs`(轉給 wsemi 之 `fsEnsureBins`;`cacheDir` 未給〔`undefined`、`null`〕時走環境變數 `W_BIN_CACHE`,再無則預設位置〔套件根之 `bin-cache/`〕,給了即原樣轉傳,`''`、非字串、含 NUL 字元等無效值 reject `E_ARG`,`WCanvas()` 與 `WCanvas.ensureBins()` 相同),`debug`、`funLog`(非預期之 `opt` 值改用預設,`debug: true` 時警告),詳見 [docs](https://yuda-lyu.github.io/w-canvas/global.html)。
+- `opt`(`WCanvas(opt)` 與 `WCanvas.ensureBins(opt)`):`undefined`、`null` 視為未給;給了須為一般物件,字串、數字、陣列、函數、類別實例、`Map` 等非一般物件或不可讀者 reject `E_ARG`(訊息 `invalid opt: must be a readable object`),先於任何下載。
+- 其他選項(皆為 `WCanvas(opt)`):`cacheDir`、`mirror`、`offline`、`fetch`、`onProgress`、`onTrace`、`maxAttempts`、`retryDelayMs`、`stallMs`、`totalMs`(轉給 wsemi 之 `fsEnsureBins`,其中 `fetch` 給了而非函數亦 reject `E_ARG`;`cacheDir` 未給〔`undefined`、`null`〕時走環境變數 `W_BIN_CACHE`,再無則預設位置〔套件根之 `bin-cache/`〕,給了即原樣轉傳,`''`、非字串、含 NUL 字元等無效值 reject `E_ARG`,`WCanvas()` 與 `WCanvas.ensureBins()` 相同),`debug`、`funLog`(非預期之 `opt` 值改用預設,`debug: true` 時警告,`funLog` 以 `(msg, { fn, reason, key })` 呼叫),詳見 [docs](https://yuda-lyu.github.io/w-canvas/global.html)。
 
 ## Breaking changes
 
 本版不保留舊版相容:
 
 - `opt.cacheDir: ''`(`WCanvas(opt)` 與 `WCanvas.ensureBins(opt)`)改為拒收:原為預設位置,現 reject `E_ARG`(訊息 `fsEnsureBins: invalid opt.cacheDir: must be a non-empty string`,於入口拒收,不連網、不建快取夾、不改走 `W_BIN_CACHE` 或預設位置)。非字串、含 NUL 字元之 `cacheDir` 原視為未給,現亦 reject `E_ARG`。要用預設位置請不給 `cacheDir`(或給 `undefined`、`null`)。此為 wsemi 1.9.93 起之 `fsEnsureBins` 行為,本套件原樣轉傳。
+- `WCanvas(opt)` 之 `opt` 改經 wsemi 之 `getOptReader` 讀取(須 wsemi 1.9.113 以上):
+  - `opt` 給了(`undefined`、`null` 視為未給)須為一般物件(原型為 `Object.prototype` 或 `null`);字串、數字、陣列、函數、類別實例、`Map` 等非一般物件,或不可讀者(已撤銷之 `Proxy` 等),`WCanvas(opt)` 與 `WCanvas.ensureBins(opt)` 一律 reject `E_ARG`(訊息 `invalid opt: must be a readable object`,`step` 為 `argument`),先於任何讀取、下載與通知,不再靜默視為 `{}`。原版 `WCanvas(opt)` 視為 `{}` 而不讀其鍵(類別實例之 `offline: true` 因而被忽略而連網),`WCanvas.ensureBins(opt)` 則展開其自有可列舉屬性轉傳;現兩個入口以同一判定拒收。`WCanvas.ensureBins(opt)` 只轉傳一般物件之自有屬性(存取器仍以原 `opt` 為 `this` 取值),`floatingManifestUrl` 與 `pkgRoot` 不轉傳亦不讀其值。要傳類別實例之設定請先展開為一般物件(如 `{ ...obj }`)。
+  - `funLog` 以 `(msg, { fn, reason, key })` 呼叫(原只傳 `msg`),其拋錯與回傳之 rejection 皆忽略;警告文字改為 `[w-canvas WCanvas] invalid opt.<鍵>: must be <說明>, using default <預設>`,同一鍵每個行程只輸出一次(去重表為 wsemi 行程內共用)。
+  - 轉傳給 `fsEnsureBins` 之非回呼型鍵(`cacheDir`、`mirror`、`offline`、`fetch`、`maxAttempts`、`retryDelayMs`、`stallMs`、`totalMs`)於讀取時拋錯(如存取器拋錯),原版拋出該原錯誤,現 reject `E_ARG`(訊息 `invalid opt.<鍵>: must be a readable value`,不含原錯誤),避免 `offline` 之類被靜默忽略;回呼型鍵(`onProgress`、`onTrace`)與 `platform`、`arch` 讀取拋錯視為未給。
+  - `fetch` 給了而非函數(字串、數字、物件等)原視為未給(改用全域 `fetch`),現原樣轉傳而由 `fsEnsureBins` 拒收(`E_ARG`):`fetch` 屬安全相關之注入點,不靜默改用全域 `fetch`;`undefined`、`null` 仍為未給。
+- 本套件自組之錯誤(`E_PLATFORM`、`E_CANVAS_MISSING`、`E_VERSION`、`E_BIN_LOCKED`、`E_COPY`、`E_HASH_MISMATCH`、`E_CANVAS_LOAD`)改以 wsemi 之 `genErr` 產生:`code` 與附加欄位(`platform`、`arch`、`installed`、`expected`、`step`、`file`、`target`)仍為自有可列舉屬性,`cause`(`E_BIN_LOCKED`、`E_COPY`、`E_CANVAS_LOAD`)改為自有不可列舉屬性,故 `Object.keys(err)` 與 `JSON.stringify(err)` 不再含 `cause`,仍可由 `err.cause` 讀取。
+- 自建錯誤之訊息不再含絕對路徑、sha256 與原生錯誤之 `message`:訊息只含錯誤碼、組內相對路徑(`err.file`)、版本號、平台與處置建議,這些資訊改由結構欄位提供(結構欄位不在訊息之限,記錄時請自行斟酌是否輸出):
+  - `E_VERSION`:新增 `dir`(`canvas` 套件資料夾),訊息不再含 `at <資料夾>`。
+  - `E_CANVAS_LOAD`:新增 `dir` 與 `detail`(載入失敗之原生 `message`,非 Error 之丟出值為其字串),訊息改為 `canvas could not be loaded (<錯誤碼>). The reason is in err.detail.`,括號內之錯誤碼須為英數與底線(至多 64 字),不合格或無者為 `error`。`onTrace` 之 `canvas-load` 事件欄位不變。
+  - `E_BIN_LOCKED`:訊息只含組內相對路徑、錯誤碼與處置(原含目標檔絕對路徑與 sha256);新增 `expected`(`{ sha256, size }`),目標檔絕對路徑仍在 `target`。
+  - `E_COPY`:訊息只含組內相對路徑與錯誤碼(原含目標資料夾與原錯誤之 `message`);目標檔絕對路徑仍在 `target`,原錯誤之 `message` 不再提供。
+  - `E_HASH_MISMATCH`(放置步驟):訊息只含組內相對路徑(原含來源檔絕對路徑、sha256 與大小);新增 `source`(來源檔絕對路徑)、`expected` 與 `actual`(皆 `{ sha256, size }`)。
+  - `cause`(`E_BIN_LOCKED`、`E_COPY`、`E_CANVAS_LOAD`)原為原錯誤物件,現為不含路徑之固定詞彙 `Error`:`operation failed`,原錯誤有合格 `code` 時為 `operation failed (code <錯誤碼>)` 且帶該 `code`(同 wsemi 之 `fsEnsureBins`);原錯誤之 `message`(含路徑)不再經 `cause` 提供,`E_CANVAS_LOAD` 之原因改由 `detail` 取得。
+- `canvas` 套件之 `package.json` 改經 wsemi 之 `fsReadJson` 讀取:帶 UTF-8 BOM 時原被誤判為找不到(`E_CANVAS_MISSING`),現可讀取;讀得之內容不是物件(陣列、數字、`null`、無法解析)時原以版本 `undefined` 繼續(其後 `E_VERSION`,讀取失敗者為 `E_CANVAS_MISSING`),現一律視為找不到而 reject `E_CANVAS_MISSING`(於下載前)。
 
 ## Documentation
 To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-canvas/global.html).
