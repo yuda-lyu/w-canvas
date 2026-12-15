@@ -1,46 +1,10 @@
 import path from 'path'
 import { fileURLToPath } from 'url'
 import fsEnsureBins from 'wsemi/src/fsEnsureBins.mjs'
-import getOptReader from 'wsemi/src/getOptReader.mjs'
-import checkOpt, { errOpt } from './checkOpt.mjs'
 
 
 //pkgRoot, 本套件根目錄(以本檔位置推得, 不依賴工作目錄; src/與dist/皆位於套件根之下一層)
 let pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-
-
-//notForwarded, 不轉傳之鍵(也不讀其值): floatingManifestUrl會改變清單之信任錨(釘選模式不使用), pkgRoot固定為本套件根
-let notForwarded = new Set(['floatingManifestUrl', 'pkgRoot'])
-
-
-//forwardOpt, 取呼叫端opt之自有屬性(不含notForwarded)為新物件(輸入參數之檢測機制V8: 轉傳之鍵由wsemi之fsEnsureBins檢測, 無效即E_ARG, 不靜默改用預設):
-//逐鍵複製描述子, 使每個鍵只由下游讀取一次; 存取器仍以呼叫端之opt為this取值(否則依this判斷之值改變, 如離線設定失效); 繼承之鍵不轉傳
-let forwardOpt = (rd, opt) => {
-    let fwd = {}
-    if (rd.opt !== 'object') { //未給(undefined、null)
-        return fwd
-    }
-    try {
-        for (let k of Reflect.ownKeys(opt)) {
-            if (typeof k !== 'string' || notForwarded.has(k)) {
-                continue
-            }
-            let d = Object.getOwnPropertyDescriptor(opt, k)
-            if (d === undefined) {
-                continue
-            }
-            if (d.get !== undefined) {
-                let get = d.get
-                d.get = () => get.call(opt)
-            }
-            Object.defineProperty(fwd, k, d)
-        }
-    }
-    catch (err) { //列舉或取描述子時拋錯(已撤銷之Proxy等)視為不可讀
-        throw errOpt()
-    }
-    return fwd
-}
 
 
 /**
@@ -52,8 +16,8 @@ let forwardOpt = (rd, opt) => {
  *
  * 本函數只負責取得至快取，不把檔案複製到canvas套件之build/Release，也不檢查作業系統(連網機器可為離線部署預備鏡像)，載入canvas請用WCanvas
  *
- * @param {Object} [opt={}] 輸入設定物件，undefined或null視為未給；給了須為一般物件(原型為Object.prototype或null)，非一般物件(字串、數字、陣列、函數、類別實例、Map等)或不可讀(已撤銷之Proxy等)時reject帶code為E_ARG之Error(invalid opt: must be a readable object，step為argument)，先於任何下載；其自有屬性(含存取器，以呼叫端之opt為this取值)交wsemi之fsEnsureBins(names、cacheDir、mirror、offline、fetch、onProgress等，由其檢測，無效即E_ARG)，floatingManifestUrl不轉傳亦不讀其值，pkgRoot固定為本套件根
- * @returns {Promise} 回傳Promise, resolve回傳{ canvas: 組資料夾之絕對路徑 }, 另有不可列舉之bundles.canvas.files[組內路徑]為各檔之絕對路徑, reject回傳帶code之Error(E_ARG、E_OFFLINE_MISSING、E_HASH_MISMATCH、E_EXTRACT等)
+ * @param {Object} [opt={}] 輸入設定物件，undefined或null視為未給；原樣交wsemi之fsEnsureBins之callerOpt，由其一處完成檢測與取鍵：給了須為一般物件(原型為Object.prototype或null)，非一般物件(字串、數字、陣列、函數、類別實例、Map等)或不可讀(已撤銷之Proxy、取鍵或取值之存取器拋錯)時reject帶code為E_ARG之Error(invalid opt: must be a readable object，step為argument)，先於任何下載；其自有字串鍵屬性(含存取器，以呼叫端之opt為this，每鍵只讀一次；由wsemi檢測：names、cacheDir、mirror、offline、fetch無效即E_ARG，onProgress、onTrace與maxAttempts等數值鍵無效則視為未給)視同直接給在fsEnsureBins之opt；pkgRoot、floatingManifestUrl、callerOpt、path、fs、crypto、Readable、pipeline、spawn九個鍵不讀其值、不採用(信任錨與Node內建模組之注入鍵，只由本套件決定)，pkgRoot固定為本套件根
+ * @returns {Promise} 回傳Promise, resolve回傳{ canvas: 組資料夾之絕對路徑 }(names給空陣列時為空物件), 另有不可列舉之bundles.canvas.files[組內路徑]為各檔之絕對路徑, reject回傳帶code之Error(E_ARG、E_OFFLINE_MISSING、E_HASH_MISMATCH、E_EXTRACT等)
  * @example
  * import ensureBins from 'w-canvas/src/ensureBins.mjs' //或WCanvas.ensureBins
  *
@@ -74,11 +38,9 @@ let forwardOpt = (rd, opt) => {
  *
  */
 async function ensureBins(opt) {
-    let rd = getOptReader('w-canvas ensureBins', opt)
-    checkOpt(rd)
-    let fwd = forwardOpt(rd, opt)
-    fwd.pkgRoot = pkgRoot
-    return fsEnsureBins('bin/manifest.json', fwd)
+
+    //opt原樣交callerOpt, 由wsemi統一檢測與取鍵(pkgRoot、floatingManifestUrl與Node內建模組之注入鍵等會改變套件根或清單信任錨者不採用)
+    return fsEnsureBins('bin/manifest.json', { pkgRoot, callerOpt: opt })
 }
 
 

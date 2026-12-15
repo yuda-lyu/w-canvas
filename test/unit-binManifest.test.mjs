@@ -131,6 +131,10 @@ describe(`bin/manifest.json`, function() {
         let fpEnsure = fileURLToPath(import.meta.resolve('wsemi/src/fsEnsureBins.mjs'))
         let installed = JSON.parse(fs.readFileSync(path.join(path.dirname(fpEnsure), '..', 'package.json'), 'utf8')).version
         assert.strict.equal(atLeast(ver(installed), [1, 9, 38]), true, installed)
+
+        //src/ensureBins.mjs以fsEnsureBins之opt.callerOpt(wsemi 1.9.114起)一行取代自寫之轉傳; getOptReader之rd.int、rd.num與getDiagBriefErr之format: 'error'亦於此版以內
+        assert.strict.equal(atLeast(ver(pkg.dependencies.wsemi), [1, 9, 114]), true, pkg.dependencies.wsemi)
+        assert.strict.equal(atLeast(ver(installed), [1, 9, 114]), true, installed)
     })
 
     //D1: 不得於安裝時下載(npm 12擋下安裝腳本亦不影響本套件)
@@ -240,6 +244,24 @@ describe(`no self-written download in src/ (D1, E2)`, function() {
             assert.strict.equal(/fsMergeFiles|w-zip|mZip/.test(c), false, `${fp} assembles or extracts by itself`)
             assert.strict.equal(/raw\/refs\/heads|raw\.githubusercontent\.com|\bfetch\s*\(|https?:\/\/github\.com|child_process|tar\.exe/.test(c), false, `${fp} downloads or extracts by itself`)
         }
+    })
+
+    //單一擁有者(R-BIN-EXE-01): opt之檢測與取鍵(含不採用之鍵)只在wsemi之fsEnsureBins之callerOpt一處, ensureBins.mjs不自寫展開、刪鍵與無效輸入之處置; 錯誤之cause與詳情經wsemi之getDiagBriefErr、getErrorMessage, 不另有自寫之errCause
+    it(`should leave the checks and the key reading of the opt of ensureBins to the callerOpt of fsEnsureBins, and the error words to wsemi (no own forwarding nor errCause)`, function() {
+        let c = fs.readFileSync(path.join('./src', 'ensureBins.mjs'), 'utf8')
+        assert.strict.equal(/fsEnsureBins\('bin\/manifest\.json', \{ pkgRoot, callerOpt: opt \}\)/.test(c), true, 'ensureBins.mjs must hand the opt as is to callerOpt')
+        for (let k of ['getOptReader', 'Reflect', 'getOwnPropertyDescriptor', 'defineProperty', 'forwardOpt', 'notForwarded', 'checkOpt', 'floatingManifestUrl:']) {
+            assert.strict.equal(c.replace(/\/\*[\s\S]*?\*\//g, '').includes(k), false, `ensureBins.mjs must not contain ${k} outside its documentation`)
+        }
+        assert.strict.equal(fs.existsSync('./src/errCause.mjs'), false, 'src/errCause.mjs is replaced by getDiagBriefErr and getErrorMessage of wsemi')
+        for (let fp of fps) {
+            let s = fs.readFileSync(fp, 'utf8')
+            assert.strict.equal(/errCause/.test(s), false, `${fp} must not import errCause`)
+        }
+        let cw = fs.readFileSync(path.join('./src', 'WCanvas.mjs'), 'utf8')
+        let cp = fs.readFileSync(path.join('./src', 'placeBins.mjs'), 'utf8')
+        assert.strict.equal(/getDiagBriefErr\(err, \{ format: 'error' \}\)/.test(cw) && /getErrorMessage\(err\)/.test(cw), true, 'WCanvas.mjs words the E_CANVAS_LOAD cause and detail through wsemi')
+        assert.strict.equal(/getDiagBriefErr\(err, \{ format: 'error' \}\)/.test(cp), true, 'placeBins.mjs words the cause of E_BIN_LOCKED and E_COPY through wsemi')
     })
 
     it(`should export only the default from the main file and attach ensureBins as its static property (E2)`, function() {

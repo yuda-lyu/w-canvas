@@ -2,8 +2,20 @@
 
 本檔為執行工作時特有之累積經驗,留給後續之嘗試、執行與判斷,由agent自行編列、擴充與維護.過長時抽出舊者為`experience_<年月日>.md`,並於本檔註明何時抽出.
 
+## 2026-12-15 改接 wsemi 既有函數第二批(cv1221b;承前一位 agent 之半成品)
+
+- **接手半成品**:前一位 agent 因額度用盡而中止,工作樹之改動是半成品;先以 `git diff` 與新增檔逐項讀完、確認屬實,再沿用接續,不重做、不還原.本輪只改正兩處:`src/checkOpt.mjs` 留下之孤兒匯出 `errOpt`(已無使用者)、`test/unit-WCanvas.test.mjs` 之舊註解(仍稱 `checkOpt` 為兩入口唯一之判定).
+- **`callerOpt` 之語意**(wsemi ≥ 1.9.114;`fsEnsureBins` 之 JSDoc 為準):自有字串鍵(含不可列舉者)併入,存取器以呼叫端之 opt 為 `this`、每鍵讀一次;`pkgRoot`、`floatingManifestUrl`、`callerOpt` 與模組注入鍵 `path`、`fs`、`crypto`、`Readable`、`pipeline`、`spawn` 九鍵不讀不採用;非一般物件或不可讀之 opt 為 `E_ARG`、`step: 'argument'`、訊息固定 `invalid opt: must be a readable object`(無前綴、無 `cause`).故 `src/ensureBins.mjs` 一行即可,`forwardOpt` 與 `notForwarded` 皆不需要;兩入口之 opt 判定現為兩條路徑(`WCanvas` 經 `checkOpt`,`WCanvas.ensureBins` 經 `callerOpt`),以兩入口 × 12 形式之矩陣釘住結果相同,不以「共用同一函數」為前提.
+- **`getDiagBriefErr` 之允許代碼集合以實跑核對,不以讀碼推論**:`codes` 選項只收具名集合(`sqlstate`、`sqlite`、`mysql`、`mssql`、`mongo`、`mongoServer`、`lmdb`、`level`),使用端無法補單一代碼;其系統集合不含 libuv 之 `UNKNOWN`、`EOF`、`ENXIO`、`EOVERFLOW`、`ESTALE`、`ENETRESET`、`EDQUOT`,Node 之 `ERR_REQUIRE_ESM` 等 7 個載入類代碼亦不在(逐項表見規則帳本 R-CANVAS-API-01 之 5a).核對之作法:以真實觸發之錯誤(ENOENT/EEXIST/ENOTDIR/EPERM、NUL 路徑、`MODULE_NOT_FOUND`、`ERR_DLOPEN_FAILED`、語法錯誤、模組拋出)先比改前改後逐位,再以合成代碼補全集;自有 `E_*` 不會經過它(`placeBins` 之 try 區塊只丟檔案系統錯誤與 `E_HASH_MISMATCH`,後者於建 `cause` 前即重丟).
+- **`getErrorMessage` 之邊界**:`null`、`undefined` 為 `''`(原為字串 `'null'`、`'undefined'`);`{ message: 5 }` 為 `'5'`(原 `'[object Object]'`);`{}` 為 `'{}'`(原 `'[object Object]'`);`message` 存取器拋錯之 Error 為 `'[object Error]'`、已撤銷之 Proxy 為 `''`(原皆為 `'unreadable error'`).後二者以專案測試釘住(不拋、不洩漏).
+- **`rd.int`／`rd.num` 之簽章**為 `(key, def, spec, desc)`,`spec` 為 `{ min, max }`,有效之數字字串轉為數值;超出範圍或非預期者取 `def`,`debug: true` 時警告一次(同一標籤與鍵每個行程一次,測試先 `getOptReader.resetWarned()`).警告文字之各引數(標籤、範圍描述、預設值描述)只在 `debug` 時可見,不釘住即為機械變異之存活區(本輪首次變異 8 項存活全在此,補 1 案後 7 項轉為被殺,餘 `rd('trace', null, …)` 之預設值 `null`→`undefined` 為等價,因 `trace` 只經 `if (trace)` 使用).
+- **重試上限之算法**:單檔重試之總等待為 `delayMs`×(1+2+…+(`attempts`−1));上限 `attempts` 10、`delayMs` 1000 為 1000×45=45 秒,預設 5 與 100 為 1 秒.原測試以 `delayMs: 1234` 驗「等待 1234、2468」,超出新上限而取預設,改為 487(487、974).
+- **修前紅用鏡像根**:`tmp/<案名>/mirror` 只複製檔案(改前之 `src/` + 現行測試與設定),以該夾為工作目錄跑 mocha;因無 `.git` 與 `node_modules/canvas/package.json`,有 3 案人為失敗(兩案查 `sgud/` 之 git 追蹤、一案查 canvas 套件),改前改後皆有,計紅燈時扣除.另備 `src/` 為現況之對照鏡像,證明這 3 案與改動無關.
+- **`mutcheck --rerun` 之 `--out` 須為新夾**(同前次夾則 `輸出夾非空`、離開碼 1);測試只取 `--test-files` 指定者,`--default-fns rd:1,int:1,num:1` 讓 `getOptReader` 之讀取函數之預設值位置被變異.
+
 ## 2026-12-14 第二筆:opt 拒收、自組錯誤訊息不帶路徑、`isFile` 改 `fsIsFile`(wc896b)
 
+- **〔2026-12-15 部分已被取代:`WCanvas.ensureBins` 之轉傳與 `src/errCause.mjs` 已刪,見上節;下列第 7、8、10 筆僅存歷史脈絡〕**
 - **兩個入口之 opt 判定只寫一處**:`src/checkOpt.mjs` 之 `checkOpt(rd)` 以 `rd.opt === 'invalid' || 'unreadable'` 判定並丟 `E_ARG`,`WCanvas`(經 `readOpt`)與 `WCanvas.ensureBins` 各自 `getOptReader` 後呼叫同一個;測試以「兩入口 × 12 種非一般物件」矩陣驗,不各寫一份斷言.`getOptReader` 之 `rd.opt` 只有 `absent`/`object`/`invalid`/`unreadable` 四值,建構時不讀任何鍵,故拒收前零讀取(類別實例上之 `offline` 存取器計數為 0 可證).
 - **`ensureBins` 要寫成 `async function` 才得 rejection**:改前為同步函數(回 `fsEnsureBins` 之 Promise),opt 檢測改為同步丟錯會使 `WCanvas.ensureBins(5)` 同步拋出而非 reject;改為 `async` 後兩入口形狀一致.轉傳依 w-scan-stress 範本:`Reflect.ownKeys` 逐鍵複製描述子,存取器改為 `get.call(opt)`(以呼叫端之 opt 為 `this`),不用展開(`{ ...opt }` 對存取器亦以 opt 為 `this`,但會漏掉不可列舉者且不排除 `floatingManifestUrl` 之讀取——範本於迴圈內 `continue` 跳過,不讀其值).
 - **`fetch` 不屬回呼型**:`fetch` 為安全相關之注入點(dspec §10.5),給了而非函數須拒收;改為與 `offline` 等同列於「原樣轉傳、讀取拋錯 `E_ARG`」之鍵,`onProgress`/`onTrace` 才是 K3 之回呼型(視為未給).原測試中以 `fetch: 'x'` 湊「非函數視為未給」者需改用 `onProgress`/`onTrace`.

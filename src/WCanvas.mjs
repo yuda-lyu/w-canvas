@@ -9,10 +9,11 @@ import fsIsFile from 'wsemi/src/fsIsFile.mjs'
 import fsReadJson from 'wsemi/src/fsReadJson.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import getTrace from 'wsemi/src/getTrace.mjs'
+import getDiagBriefErr from 'wsemi/src/getDiagBriefErr.mjs'
+import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
 import ensureBins from './ensureBins.mjs'
 import placeBins from './placeBins.mjs'
 import checkOpt from './checkOpt.mjs'
-import { codeOf, causeOf, detailOf } from './errCause.mjs'
 
 
 //keysFwd, 轉傳給wsemi之fsEnsureBins之opt鍵(白名單; 其餘鍵忽略, floatingManifestUrl與pkgRoot等會改變信任錨或套件根者不轉傳), 轉傳之鍵由其檢測(型別不符為E_ARG, 不靜默改用預設: 例如offline給了字串而被忽略會使離線部署誤連網; fetch為安全相關之注入點, 給了而非函數亦由其拒收)
@@ -109,9 +110,10 @@ let loadCanvas = async (cv, trace) => {
         if (trace) {
             trace('canvas-load', { ok: false, code: get(err, 'code', null) })
         }
-        //訊息只有code(固定詞彙, 不合格者為error), 不帶路徑與原生message(輸入參數之檢測機制V20); 原因在結構欄位detail、套件資料夾在dir, cause為固定詞彙
-        let code = codeOf(err)
-        throw genErr('E_CANVAS_LOAD', `w-canvas: canvas could not be loaded (${code === null ? 'error' : code}). The reason is in err.detail.`, { dir: cv.dir, detail: detailOf(err), cause: causeOf(err) })
+        //cause為wsemi之getDiagBriefErr(format: 'error')之固定詞彙Error(operation failed, 碼在其允許集合內者附(code X)與code, 不含路徑與原生message, 輸入參數之檢測機制V20);
+        //訊息括號內為cause之code(無則error); 原因(原生message)在結構欄位detail(getErrorMessage), 套件資料夾在dir
+        let cause = getDiagBriefErr(err, { format: 'error' })
+        throw genErr('E_CANVAS_LOAD', `w-canvas: canvas could not be loaded (${cause.code === undefined ? 'error' : cause.code}). The reason is in err.detail.`, { dir: cv.dir, detail: getErrorMessage(err), cause })
     }
     if (trace) {
         trace('canvas-load', { ok: true, code: null })
@@ -135,7 +137,7 @@ let loadCanvas = async (cv, trace) => {
  *
  * canvas: Automattic/node-canvas(官方預建檔取自其GitHub版本標籤之資產)
  *
- * @param {Object} [opt={}] 輸入設定物件，undefined或null視為未給；給了須為一般物件(原型為Object.prototype或null)，非一般物件(字串、數字、陣列、函數、類別實例、Map等)或不可讀(已撤銷之Proxy等)時reject帶code為E_ARG之Error(invalid opt: must be a readable object，step為argument)，先於任何讀取、下載與通知；一般物件只讀其自有屬性且每鍵只讀一次，本函數自用之鍵(platform、arch、debug、funLog)與回呼型之鍵(onProgress、onTrace)給了而非預期之型別(含讀取拋錯)視為未給並採用預設，轉傳給wsemi之fsEnsureBins之其餘鍵(cacheDir、mirror、offline、fetch、maxAttempts、retryDelayMs、stallMs、totalMs)原樣轉傳由其檢測(無效即E_ARG，不靜默改用預設)，讀取拋錯時亦reject E_ARG，預設{}
+ * @param {Object} [opt={}] 輸入設定物件，undefined或null視為未給；給了須為一般物件(原型為Object.prototype或null)，非一般物件(字串、數字、陣列、函數、類別實例、Map等)或不可讀(已撤銷之Proxy等)時reject帶code為E_ARG之Error(invalid opt: must be a readable object，step為argument)，先於任何讀取、下載與通知；一般物件只讀其自有屬性且每鍵只讀一次，本函數自用之鍵(platform、arch、debug、funLog)與回呼型之鍵(onProgress、onTrace)給了而非預期之型別(含讀取拋錯)視為未給並採用預設，轉傳給wsemi之fsEnsureBins之其餘鍵(cacheDir、mirror、offline、fetch、maxAttempts、retryDelayMs、stallMs、totalMs)原樣轉傳由其檢測(cacheDir、mirror、offline、fetch無效即E_ARG，不靜默改用預設；maxAttempts、retryDelayMs、stallMs、totalMs無效則採用wsemi之預設)，讀取拋錯時亦reject E_ARG，預設{}
  * @param {Boolean} [opt.debug=false] 輸入是否輸出警告，為true時，非預期之opt鍵改用預設會輸出警告(固定詞彙，不含傳入之值，同一鍵每個行程只輸出一次)，須恰為true才生效，預設false
  * @param {Function} [opt.funLog=null] 輸入警告輸出函數，格式為(msg, { fn, reason, key })=>{}，opt.debug為true時有給則交此函數(其拋錯與回傳之rejection皆忽略)，未給或非函數則用console.warn，預設null
  * @param {String} [opt.platform=process.platform] 輸入作業系統名稱，僅供測試平台分支，預設process.platform
@@ -194,7 +196,7 @@ async function WCanvas(opt = {}) {
 
     //readOpt
     let { platform, arch, fwd } = readOpt(opt)
-    let trace = getTrace(fwd)
+    let trace = getTrace({ onTrace: fwd.onTrace }) //只給readOpt已讀取之onTrace(不再經getTrace讀取fwd之其他鍵)
 
     //platform
     let supported = isSupported(platform, arch)

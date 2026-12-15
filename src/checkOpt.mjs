@@ -23,5 +23,4 @@ let checkOpt = (rd) => {
 }
 
 
-export { errOpt }
 export default checkOpt

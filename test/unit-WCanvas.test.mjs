@@ -614,7 +614,7 @@ describe(`WCanvas (fake bundle)`, function() {
 
         })
 
-        //V4、V8與K3例外: 本套件之兩個入口(WCanvas、WCanvas.ensureBins)皆讀K3例外之鍵(offline、mirror、cacheDir、fetch等, 其檢測由wsemi之fsEnsureBins負責), 屬「有嚴格鍵」之入口: opt給了(非undefined、null)而非一般物件或不可讀者reject E_ARG(step為argument, 訊息`invalid opt: must be a readable object`), 先於任何載入、下載、通知與放置; 兩入口之判定為同一份(src/checkOpt.mjs)
+        //V4、V8與K3例外: 本套件之兩個入口(WCanvas、WCanvas.ensureBins)皆讀K3例外之鍵(offline、mirror、cacheDir、fetch等, 其檢測由wsemi之fsEnsureBins負責), 屬「有嚴格鍵」之入口: opt給了(非undefined、null)而非一般物件或不可讀者reject E_ARG(step為argument, 訊息`invalid opt: must be a readable object`), 先於任何載入、下載、通知與放置; 兩入口之判定結果相同(WCanvas經src/checkOpt.mjs, WCanvas.ensureBins經wsemi之fsEnsureBins之callerOpt, 本組以兩入口 x 各形式之矩陣釘住相同之code、step與訊息)
         describe(`opt that is not a plain object (V4, V8): rejected by both entries`, function() {
 
             //mkForms, 非一般物件之各形式(每次新建; 內含之offline: true等鍵若被讀取即會使結果改變)
@@ -782,6 +782,72 @@ describe(`WCanvas (fake bundle)`, function() {
                 let C = await t.W(mk({ ...t.base }))
                 assert.strict.equal(C.stub, true)
                 assert.strict.deepStrictEqual(reads, [])
+            })
+
+            //V8: callerOpt內不採用之九個鍵(pkgRoot、floatingManifestUrl、callerOpt、path、fs、crypto、Readable、pipeline、spawn; wsemi之fsEnsureBins之規則)於WCanvas.ensureBins皆不讀其值(存取器不執行)、不採用: path、fs等Node內建模組之注入鍵與信任錨只由本套件決定;
+            //原版逐鍵轉傳(除floatingManifestUrl、pkgRoot外), 使用者之opt.fs、opt.path等會被採用(經公開之opt注入替身); callerOpt鍵亦被轉傳而於wsemi併入
+            it(`should neither read nor adopt the nine keys path, fs, crypto, Readable, pipeline, spawn, callerOpt, pkgRoot and floatingManifestUrl of the opt of WCanvas.ensureBins (no injection through the public opt)`, async function() {
+                let t = await setup('ensureNineKeys')
+                let keys = ['pkgRoot', 'floatingManifestUrl', 'callerOpt', 'path', 'fs', 'crypto', 'Readable', 'pipeline', 'spawn']
+                await withEnv(envClear, async() => {
+                    let reads = []
+                    let o = { cacheDir: t.base.cacheDir, mirror: '', offline: true }
+                    for (let k of keys) {
+                        Object.defineProperty(o, k, {
+                            get() {
+                                reads.push(k)
+                                throw new Error('SECRET-GETTER')
+                            },
+                            enumerable: k !== 'spawn', //spawn為不可列舉(不可列舉之自有鍵亦不讀)
+                        })
+                    }
+                    let err = await catchErr(() => t.W.ensureBins(o))
+                    assert.strict.deepStrictEqual(reads, [], 'no value of the nine keys may be read')
+                    assert.ok(err !== null && err.code === 'E_OFFLINE_MISSING', `${err && err.code} ${err && err.message}`) //九鍵不影響結果: 離線且快取空
+                    noEffects(t, 'nine keys')
+
+                    //值為可用之替身者亦不採用: 以記錄用之fs替身給opt.fs, 其任何成員皆不被取用; callerOpt內之無效值不被讀取(原版併入而E_ARG)
+                    let log = []
+                    let fsRec = new Proxy(fs, {
+                        get(tar, k) {
+                            log.push(String(k))
+                            return tar[k]
+                        },
+                    })
+                    let pathRec = new Proxy(path, {
+                        get(tar, k) {
+                            log.push(`path.${String(k)}`)
+                            return tar[k]
+                        },
+                    })
+                    let err2 = await catchErr(() => t.W.ensureBins({ cacheDir: t.base.cacheDir, mirror: '', offline: true, fs: fsRec, path: pathRec }))
+                    assert.strict.deepStrictEqual(log, [], 'the injected fs and path must not be used')
+                    assert.ok(err2 !== null && err2.code === 'E_OFFLINE_MISSING', `${err2 && err2.code} ${err2 && err2.message}`)
+                    let err3 = await catchErr(() => t.W.ensureBins({ cacheDir: t.base.cacheDir, offline: true, callerOpt: { mirror: 123 } }))
+                    assert.ok(err3 !== null && err3.code === 'E_OFFLINE_MISSING', `${err3 && err3.code} ${err3 && err3.message}`) //callerOpt鍵不被採用(mirror: 123未併入)
+                })
+                noEffects(t, 'nine keys, replaced')
+            })
+
+            //V11: WCanvas.ensureBins之各鍵(含debug、未宣告之鍵)之存取器恰讀一次(原版debug經getOptReader與轉傳各讀一次, 共兩次)
+            it(`should read every own key of the opt of WCanvas.ensureBins exactly once (debug, a declared key and an undeclared key)`, async function() {
+                let t = await setup('ensureReadOnce')
+                await withEnv(envClear, async() => {
+                    let reads = {}
+                    let o = {}
+                    for (let [k, v] of [['cacheDir', t.base.cacheDir], ['mirror', ''], ['offline', true], ['debug', false], ['unknownKey', 7]]) {
+                        Object.defineProperty(o, k, {
+                            get() {
+                                reads[k] = (reads[k] || 0) + 1
+                                return v
+                            },
+                            enumerable: true,
+                        })
+                    }
+                    let err = await catchErr(() => t.W.ensureBins(o))
+                    assert.ok(err !== null && err.code === 'E_OFFLINE_MISSING', `${err && err.code} ${err && err.message}`)
+                    assert.strict.deepStrictEqual(reads, { cacheDir: 1, mirror: 1, offline: 1, debug: 1, unknownKey: 1 })
+                })
             })
 
             //V11、V16: WCanvas.ensureBins之opt有存取器拋錯(不論哪個鍵)時reject E_ARG(固定訊息, 不含原錯誤), 不連網; 原版為原錯誤直接拋出(無code)
@@ -1071,7 +1137,13 @@ describe(`WCanvas (fake bundle)`, function() {
                 { tag: 'oddCode', src: `let e = new Error('odd'); e.code = 'C:\\\\secret\\\\x.node'; throw e`, code: 'error', detail: () => 'odd', evCode: 'C:\\secret\\x.node', cause: ['operation failed', undefined] },
                 { tag: 'pathInMessage', src: `throw new Error('cannot open ' + __dirname + '/build/Release/canvas.node')`, code: 'error', detail: (t) => `cannot open ${t.pkg.fdCanvas.replace(/\\/g, '/')}/build/Release/canvas.node`, evCode: null, cause: ['operation failed', undefined] },
                 { tag: 'thrownString', src: `throw 'plain failure'`, code: 'error', detail: () => 'plain failure', evCode: null, cause: ['operation failed', undefined] },
-                { tag: 'thrownNull', src: `throw null`, code: 'error', detail: () => 'null', evCode: null, cause: ['operation failed', undefined] },
+                { tag: 'thrownNull', src: `throw null`, code: 'error', detail: () => '', evCode: null, cause: ['operation failed', undefined] },
+                { tag: 'thrownUndefined', src: `throw undefined`, code: 'error', detail: () => '', evCode: null, cause: ['operation failed', undefined] },
+                { tag: 'messageNotString', src: `throw { message: 5 }`, code: 'error', detail: () => '5', evCode: null, cause: ['operation failed', undefined] },
+                { tag: 'plainObject', src: `throw {}`, code: 'error', detail: () => '{}', evCode: null, cause: ['operation failed', undefined] },
+                { tag: 'moduleNotFound', src: `let e = new Error('cannot find x'); e.code = 'MODULE_NOT_FOUND'; throw e`, code: 'MODULE_NOT_FOUND', detail: () => 'cannot find x', evCode: 'MODULE_NOT_FOUND', cause: ['operation failed (code MODULE_NOT_FOUND)', 'MODULE_NOT_FOUND'] },
+                { tag: 'codeOutsideAllowedSet', src: `let e = new Error('addons disabled'); e.code = 'ERR_DLOPEN_DISABLED'; throw e`, code: 'error', detail: () => 'addons disabled', evCode: 'ERR_DLOPEN_DISABLED', cause: ['operation failed', undefined] }, //getDiagBriefErr之允許集合外之碼(原為英數底線即放行): 訊息與cause不帶碼, 事件欄位與detail不變
+                { tag: 'codeAsGetter', src: `let e = new Error('getter code'); Object.defineProperty(e, 'code', { get() { return 'EPERM' } }); throw e`, code: 'error', detail: () => 'getter code', evCode: 'EPERM', cause: ['operation failed', undefined] }, //存取器之code不執行(原讀取)
             ]
             for (let c of cases) {
                 let t = await setup(`loadMsg-${c.tag}`)
@@ -1084,6 +1156,25 @@ describe(`WCanvas (fake bundle)`, function() {
                 assert.strict.equal(err.dir, t.pkg.fdCanvas)
                 assert.ok(err.cause instanceof Error && err.cause.message === c.cause[0] && err.cause.code === c.cause[1], `${c.tag}: cause must be the fixed vocabulary`)
                 assert.strict.deepStrictEqual({ ...t.evs[t.evs.length - 1] }, { type: 'canvas-load', ok: false, code: c.evCode })
+            }
+        })
+
+        //E_CANVAS_LOAD之detail對讀不出之丟出值(原detailOf之固定詞彙unreadable error, 現為wsemi之getErrorMessage之輸出): message之存取器拋錯之Error得[object Error]、已撤銷之Proxy得空字串; 兩者之訊息與cause仍為固定詞彙(不帶存取器所拋錯之內容)且不拋出原錯誤
+        //已撤銷之Proxy不經onTrace(canvas-load事件以lodash之get讀其code, 於此類值上拋錯, 本案不涉及), 故以onTrace: undefined呼叫
+        it(`should carry the thrown value that cannot be read in err.detail as getErrorMessage words it, with the message and the cause still fixed words (an error whose message accessor throws, a revoked proxy)`, async function() {
+            let cases = [
+                { tag: 'messageAccessorThrows', src: `let e = new Error('x'); Object.defineProperty(e, 'message', { get() { throw new Error('SECRET-ACCESSOR') } }); throw e`, detail: '[object Error]' },
+                { tag: 'revokedProxy', src: `let r = Proxy.revocable({}, {}); r.revoke(); throw r.proxy`, detail: '' },
+            ]
+            for (let c of cases) {
+                let t = await setup(`loadUnreadable-${c.tag}`)
+                fs.writeFileSync(path.join(t.pkg.fdCanvas, 'index.js'), `'use strict'\n${c.src}\n`)
+                let err = await catchErr(() => t.call({ onTrace: undefined }))
+                assert.strict.equal(err && err.code, 'E_CANVAS_LOAD', `${c.tag}: ${err && err.message}`)
+                assert.strict.equal(err.message, `w-canvas: canvas could not be loaded (error). The reason is in err.detail.`, c.tag)
+                assert.strict.equal(err.detail, c.detail, c.tag)
+                assert.ok(err.cause instanceof Error && err.cause.message === 'operation failed' && err.cause.code === undefined, `${c.tag}: cause must be the fixed vocabulary`)
+                assert.ok(!String(err.detail).includes('SECRET') && !err.message.includes('SECRET'), `${c.tag}: the accessor error must not leak`)
             }
         })
 
@@ -1657,6 +1748,62 @@ describe(`WCanvas (fake bundle)`, function() {
             }
         })
 
+        //E_COPY之碼(經wsemi之getDiagBriefErr之允許集合, 單一來源同fsEnsureBins): 檔案系統類之常見碼入訊息與cause; 集合外者(原為英數底線即放行)訊息為error、cause不帶碼
+        //逐碼盤點見修正報告: 本套件放置步驟會遇之fs碼(ENOENT、EPERM、EBUSY、EACCES、EEXIST、EIO、ENOSPC、EMFILE、EROFS、EISDIR、ENOTDIR、ENAMETOOLONG、EXDEV等)皆在集合內; 集合外者為UNKNOWN、EOF、ENXIO、EOVERFLOW、ESTALE、ENETRESET、EDQUOT與本套件自己之E_*(後者不會經此路徑)
+        it(`should word the E_COPY message and the cause with the code for the file-system codes of the allowed set, and with error and no code for a code outside it`, async function() {
+            let inSet = ['ENOENT', 'EPERM', 'EBUSY', 'EACCES', 'EEXIST', 'EIO', 'ENOSPC', 'EMFILE', 'ENFILE', 'EROFS', 'EISDIR', 'ENOTDIR', 'ENAMETOOLONG', 'EXDEV', 'ELOOP', 'ENOTEMPTY', 'ETXTBSY', 'EINVAL', 'ENOMEM']
+            let outSet = ['UNKNOWN', 'EOF', 'ENXIO', 'EOVERFLOW', 'ESTALE', 'ENETRESET', 'EDQUOT', 'E_COPY', 'E_BIN_LOCKED', 'E_ARG', 'EWEIRD']
+            for (let c of [...inSet, ...outSet]) {
+                let m = mk(`copyCode-${c}`)
+                let copyOrig = fs.promises.copyFile
+                fs.promises.copyFile = async() => {
+                    throw Object.assign(new Error(`${c}: boom with SECRET message`), { code: c })
+                }
+                let err = null
+                try {
+                    err = await catchErr(() => placeBins(m.files, m.fdTar))
+                }
+                finally {
+                    fs.promises.copyFile = copyOrig
+                }
+                assert.strict.equal(err && err.code, 'E_COPY', `${c}: ${err && err.message}`)
+                let f = m.files.find((v) => !v.path.endsWith('.node'))
+                let isIn = inSet.includes(c)
+                assert.strict.equal(err.message, `w-canvas: cannot place ${f.path} (${isIn ? c : 'error'}). The canvas package folder must be writable at the first call (or copy canvas.node and the dlls into it beforehand).`, c)
+                assert.strict.equal(err.cause.message, isIn ? `operation failed (code ${c})` : 'operation failed', c)
+                assert.strict.equal(err.cause.code, isIn ? c : undefined, c)
+                assert.strict.equal(Object.prototype.hasOwnProperty.call(err.cause, 'code'), isIn, c)
+                assert.ok(!err.message.includes('SECRET') && !err.cause.message.includes('SECRET'), `${c}: the native message must not leak`)
+            }
+        })
+
+        //code為存取器(原錯誤之code於讀取時才給值)者, 訊息與cause不採其值(getDiagBriefErr只讀自有資料屬性, 不執行存取器; 原codeOf會讀取)
+        it(`should not take the code of the original error from an accessor for the message and the cause of E_COPY`, async function() {
+            let withGetter = new Error('getter code')
+            Object.defineProperty(withGetter, 'code', {
+                get() {
+                    return 'EIO'
+                },
+            })
+            let m = mk('copyGetterCode')
+            let copyOrig = fs.promises.copyFile
+            fs.promises.copyFile = async() => {
+                throw withGetter
+            }
+            let err = null
+            try {
+                err = await catchErr(() => placeBins(m.files, m.fdTar))
+            }
+            finally {
+                fs.promises.copyFile = copyOrig
+            }
+            let f = m.files.find((v) => !v.path.endsWith('.node'))
+            assert.strict.equal(err && err.code, 'E_COPY', err && err.message)
+            assert.strict.equal(err.message, `w-canvas: cannot place ${f.path} (error). The canvas package folder must be writable at the first call (or copy canvas.node and the dlls into it beforehand).`)
+            assert.strict.equal(err.cause.message, 'operation failed')
+            assert.strict.equal(Object.prototype.hasOwnProperty.call(err.cause, 'code'), false)
+        })
+
         //busyRun, 目標與期望不符且更名一律回EBUSY: 回傳{ err, renames(更名次數), sleeps(重試前之等待所要求之毫秒序列) }; 計時器改為立即觸發(只記錄所要求之毫秒), 不實際等待
         let busyRun = async(opt) => {
             let m = mk('busyRun')
@@ -1668,6 +1815,9 @@ describe(`WCanvas (fake bundle)`, function() {
             let timeoutOrig = globalThis.setTimeout
             fs.promises.rename = async() => {
                 renames++
+                if (renames > 300) { //安全上限: 重試次數無界之版本不致使本案懸置(此時以非占用類錯誤中止, 次數斷言隨之失敗)
+                    throw Object.assign(new Error('EIO: stop the runaway retry'), { code: 'EIO' })
+                }
                 let err = new Error('EBUSY: resource busy or locked, rename')
                 err.code = 'EBUSY'
                 throw err
@@ -1713,6 +1863,119 @@ describe(`WCanvas (fake bundle)`, function() {
             }
         })
 
+        //opt為null視為未給(原為讀取null之屬性而拋原生TypeError); undefined、{}同; 非一般物件(類別實例、陣列等)之鍵不讀, 取預設
+        it(`should treat an opt that is null as not given, like undefined and {}, and read no key of an opt that is not a plain object`, async function() {
+            for (let [tag, v] of [['null', null], ['undefined', undefined], ['empty', {}]]) {
+                let m = mk(`optGiven-${tag}`)
+                let r = await placeBins(m.files, m.fdTar, v)
+                assert.strict.deepStrictEqual(r, { total: 3, copied: 3, skipped: 0, exists: 0 }, tag)
+                assert.strict.deepStrictEqual(hashesOf(m.fdRelease), want(), tag)
+            }
+            let m2 = mk('optNull2')
+            let r2 = await placeBins(m2.files, m2.fdTar) //第3引數省略
+            assert.strict.equal(r2.copied, 3)
+
+            //null之下重試仍用預設5次與[100, 200, 300, 400]
+            let r = await busyRun(null)
+            assert.strict.equal(r.err && r.err.code, 'E_BIN_LOCKED', r.err && r.err.message)
+            assert.strict.equal(r.renames, 5)
+            assert.strict.deepStrictEqual(r.sleeps, [100, 200, 300, 400])
+
+            //非一般物件: 其attempts、delayMs、trace不讀(類別實例之attempts: 2不採用, 仍為預設5次)
+            class Given {
+                constructor() {
+                    this.attempts = 2
+                    this.delayMs = 7
+                }
+            }
+            let r3 = await busyRun(new Given())
+            assert.strict.equal(r3.renames, 5)
+            assert.strict.deepStrictEqual(r3.sleeps, [100, 200, 300, 400])
+            let r4 = await busyRun(Object.assign([], { attempts: 2 }))
+            assert.strict.equal(r4.renames, 5)
+        })
+
+        //attempts之上限10(重試總等待時間之上限: 第n次失敗後等待delayMs乘n, 共attempts-1次, delayMs至多1000, 故單檔至多1000乘(1+2+...+9)=45秒; 預設5與100為1秒): 超出者(含近乎無限之值)取預設, 不重試到天荒地老; 邊界10為有效
+        it(`should accept attempts up to 10 and take the default 5 for a larger one (a bounded total wait), never retrying without limit`, async function() {
+            let r10 = await busyRun({ attempts: 10, delayMs: 1 })
+            assert.strict.equal(r10.err && r10.err.code, 'E_BIN_LOCKED', r10.err && r10.err.message)
+            assert.strict.equal(r10.renames, 10)
+            assert.strict.deepStrictEqual(r10.sleeps, [1, 2, 3, 4, 5, 6, 7, 8, 9])
+            for (let v of [11, 100, 1e9, 9e15, Number.MAX_SAFE_INTEGER, '11', ' 9e15 ']) {
+                let r = await busyRun({ attempts: v, delayMs: 1 })
+                let title = `attempts=${JSON.stringify(v)}`
+                assert.strict.equal(r.err && r.err.code, 'E_BIN_LOCKED', `${title}: ${r.err && r.err.message}`)
+                assert.strict.equal(r.renames, 5, title) //預設5
+                assert.strict.deepStrictEqual(r.sleeps, [1, 2, 3, 4], title)
+            }
+        })
+
+        //delayMs之上限1000: 超出者(含近乎無限之值)取預設100, 不使單次等待過長; 邊界1000與0為有效
+        it(`should accept delayMs up to 1000 and take the default 100 for a larger one (a bounded wait), and 0 for no wait`, async function() {
+            let r1 = await busyRun({ attempts: 3, delayMs: 1000 })
+            assert.strict.equal(r1.err && r1.err.code, 'E_BIN_LOCKED', r1.err && r1.err.message)
+            assert.strict.deepStrictEqual(r1.sleeps, [1000, 2000])
+            for (let v of [1001, 5000, 1e9, 9e15, Number.MAX_VALUE, '1001', ' 1e9 ']) {
+                let r = await busyRun({ attempts: 3, delayMs: v })
+                let title = `delayMs=${JSON.stringify(v)}`
+                assert.strict.equal(r.err && r.err.code, 'E_BIN_LOCKED', `${title}: ${r.err && r.err.message}`)
+                assert.strict.equal(r.renames, 3, title)
+                assert.strict.deepStrictEqual(r.sleeps, [100, 200], title) //預設100
+            }
+            let r0 = await busyRun({ attempts: 3, delayMs: 0 })
+            assert.strict.deepStrictEqual(r0.sleeps, [0, 0])
+        })
+
+        //每鍵只讀一次(經getOptReader; 原為trace、attempts、delayMs各讀兩次): 存取器之讀取次數成功路徑與重試路徑皆為1; 存取器以原opt為this
+        it(`should read each of trace, attempts and delayMs once, with the given opt as this, on the success path and on the retry path`, async function() {
+            let mkOpt = (reads, trace) => {
+                let o = {}
+                for (let [k, v] of [['trace', trace], ['attempts', 3], ['delayMs', 7]]) {
+                    Object.defineProperty(o, k, {
+                        get() {
+                            reads[k] = (reads[k] || 0) + 1
+                            return this === o ? v : undefined //原opt為this才給值
+                        },
+                        enumerable: true,
+                    })
+                }
+                return o
+            }
+
+            //成功路徑
+            let m = mk('readOnce')
+            let reads1 = {}
+            let evs = []
+            let r = await placeBins(m.files, m.fdTar, mkOpt(reads1, (type, info) => evs.push(info.path)))
+            assert.strict.equal(r.copied, 3)
+            assert.strict.deepStrictEqual(reads1, { trace: 1, attempts: 1, delayMs: 1 })
+            assert.strict.equal(evs.length, 3) //三檔各通知一次(trace以原opt為this取得, 非undefined)
+
+            //重試路徑(attempts: 3、delayMs: 7 實際生效, 讀取仍各一次)
+            let reads2 = {}
+            let rb = await busyRun(mkOpt(reads2, () => {}))
+            assert.strict.deepStrictEqual(reads2, { trace: 1, attempts: 1, delayMs: 1 })
+            assert.strict.equal(rb.renames, 3)
+            assert.strict.deepStrictEqual(rb.sleeps, [7, 14])
+        })
+
+        //讀取拋錯之鍵視為未給取預設(不拋出原錯誤)
+        it(`should take the defaults for a key of opt whose reading throws, without throwing the original error`, async function() {
+            let o = {}
+            for (let k of ['attempts', 'delayMs', 'trace']) {
+                Object.defineProperty(o, k, {
+                    get() {
+                        throw new Error('SECRET-GETTER')
+                    },
+                    enumerable: true,
+                })
+            }
+            let r = await busyRun(o)
+            assert.strict.equal(r.err && r.err.code, 'E_BIN_LOCKED', r.err && r.err.message)
+            assert.strict.equal(r.renames, 5)
+            assert.strict.deepStrictEqual(r.sleeps, [100, 200, 300, 400])
+        })
+
         //重試前須等待: 下一次更名只在所要求之等待(計時器)觸發後才進行, 不於等待期間提前重試(計時器改為由測試手動放行, 只攔截本案專用之毫秒值, 其餘照常)
         it(`should not retry the rename before the requested wait has elapsed, one wait of delayMs times the attempt number before each next attempt`, async function() {
             let m = mk('busyWait')
@@ -1738,7 +2001,7 @@ describe(`WCanvas (fake bundle)`, function() {
                 throw err
             }
             globalThis.setTimeout = (fun, ms, ...rest) => {
-                if (ms === 1234 || ms === 2468) { //本案專用之等待毫秒(delayMs 1234 乘第1、2次)
+                if (ms === 487 || ms === 974) { //本案專用之等待毫秒(delayMs 487 乘第1、2次)
                     held.push({ fun, ms })
                     return { unref() {} }
                 }
@@ -1746,14 +2009,14 @@ describe(`WCanvas (fake bundle)`, function() {
             }
             let err = null
             try {
-                let run = catchErr(() => placeBins(m.files, m.fdTar, { attempts: 3, delayMs: 1234 }))
+                let run = catchErr(() => placeBins(m.files, m.fdTar, { attempts: 3, delayMs: 487 }))
                 await until(() => held.length === 1)
                 await pause(60) //等待未放行期間不得再更名
-                assert.strict.deepStrictEqual([renames, held.map((h) => h.ms)], [1, [1234]])
+                assert.strict.deepStrictEqual([renames, held.map((h) => h.ms)], [1, [487]])
                 held[0].fun()
                 await until(() => held.length === 2)
                 await pause(60)
-                assert.strict.deepStrictEqual([renames, held.map((h) => h.ms)], [2, [1234, 2468]])
+                assert.strict.deepStrictEqual([renames, held.map((h) => h.ms)], [2, [487, 974]])
                 held[1].fun()
                 err = await run
             }
@@ -1775,6 +2038,22 @@ describe(`WCanvas (fake bundle)`, function() {
                 let r = await placeBins(m.files, m.fdTar, { trace: v })
                 assert.strict.deepStrictEqual(r, { total: 3, copied: 3, skipped: 0, exists: 0 })
             }
+        })
+
+        //debug為true時, trace、attempts、delayMs給了而非預期者各警告一次(交opt.funLog, 同一標籤與鍵每個行程一次, 故本案為唯一對placeBins給debug之案): 訊息帶本函數之標籤、鍵名、可接受之範圍(上限10與1000, 與說明及帳本一致)與所用之預設值, 不含傳入之值
+        it(`should warn once per key under debug for a trace, attempts or delayMs that is not as expected, naming the accepted range and the default but not the given value`, async function() {
+            getOptReader.resetWarned() //警告每個行程只輸出一次: 先清去重表, 不依賴其他案之先後
+            let msgs = []
+            let m = mk('optDebug')
+            let r = await placeBins(m.files, m.fdTar, { trace: 'TRACE-SECRET', attempts: 11, delayMs: 1001, debug: true, funLog: (msg, info) => msgs.push({ msg, info }) })
+            assert.strict.deepStrictEqual(r, { total: 3, copied: 3, skipped: 0, exists: 0 })
+            let tag = 'w-canvas placeBins'
+            assert.strict.deepStrictEqual(msgs, [
+                { msg: `[${tag}] invalid opt.trace: must be a function, using default (not set)`, info: { fn: tag, reason: 'invalid', key: 'trace' } },
+                { msg: `[${tag}] invalid opt.attempts: must be an integer from 1 to 10, using default 5`, info: { fn: tag, reason: 'invalid', key: 'attempts' } },
+                { msg: `[${tag}] invalid opt.delayMs: must be a number from 0 to 1000, using default 100`, info: { fn: tag, reason: 'invalid', key: 'delayMs' } },
+            ])
+            assert.ok(!JSON.stringify(msgs).includes('TRACE-SECRET'), 'the given value must not appear in a warning')
         })
 
         //暫存檔雜湊之讀取失敗: 帶原錯誤碼之cause; 占用類(EBUSY、EPERM)且目標存在而不符者E_BIN_LOCKED, 其餘E_COPY; 目標不被改、不留暫存檔
