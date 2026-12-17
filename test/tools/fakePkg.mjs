@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import { pinnedVersion } from './pinned.mjs'
 
 
 let fdRepo = path.resolve('.')
@@ -32,11 +33,11 @@ module.exports = {
  * @param {Object} opt
  * @param {Object} opt.manifest 清單物件(寫為bin/manifest.json), 未給時複製本套件之bin/manifest.json
  * @param {String} [opt.canvas='stub'] 'stub'(假canvas, 不載入原生模組)、'real'(複製本套件node_modules/canvas之JS, 不含build/)、'none'(不建node_modules/canvas)
- * @param {String} [opt.stubVersion='3.2.3'] 假canvas之版本
+ * @param {String} [opt.stubVersion=pinnedVersion()] 假canvas之版本, 預設為package.json釘選之canvas版本
  * @returns {Object} { fdPkg, fpMod(src/WCanvas.mjs), fdCanvas(node_modules/canvas), fdRelease(build/Release) }
  */
 function makeFakePkg(fdPkg, opt = {}) {
-    let { manifest = null, canvas = 'stub', stubVersion = '3.2.3' } = opt
+    let { manifest = null, canvas = 'stub', stubVersion = pinnedVersion() } = opt
     fs.mkdirSync(path.join(fdPkg, 'src'), { recursive: true })
     fs.mkdirSync(path.join(fdPkg, 'bin'), { recursive: true })
     fs.writeFileSync(path.join(fdPkg, 'package.json'), JSON.stringify({ name: 'w-canvas', version: '0.0.0' }))

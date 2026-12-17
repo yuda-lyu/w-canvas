@@ -2,14 +2,13 @@ import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
 import { execFileSync } from 'child_process'
+import { pinnedVersion, nameAssetOf } from './pinned.mjs'
 
 
 //測試用: 小型假檔案組canvas(與bin/manifest.json之組canvas同形: 廠商版本標籤網址之tar.gz, extract.type為tgz, 組內路徑為build/Release/<檔>),
-//以驗證放置、校驗、離線、竄改等邏輯而不必每案處理36MB之真組; canvas.node與dll之內容非原生模組(只供位元組比對, 不可載入)
+//以驗證放置、校驗、離線、竄改等邏輯而不必每案處理真組(數十MB); canvas.node與dll之內容非原生模組(只供位元組比對, 不可載入)
 //壓縮檔另含不列入清單之build/binding.sln(同真檔含建置中繼檔)
-let tag = 'v3.2.3'
-let nameAsset = `canvas-${tag}-napi-v7-win32-x64.tar.gz`
-let urlAsset = `https://github.com/Automattic/node-canvas/releases/download/${tag}/${nameAsset}`
+//版本標籤、壓縮檔名與網址由清單之version導出(預設為釘選之canvas版本, 見pinned.mjs), 不寫死版本
 
 
 let sha256Of = (b) => {
@@ -32,11 +31,13 @@ let fill = (prefix, n) => {
  * 建立假檔案組
  * @param {String} fd 工作資料夾(建立於其下之tgz/)
  * @param {Object} [opt={}]
- * @param {String} [opt.version='3.2.3'] 清單之version
+ * @param {String} [opt.version=pinnedVersion()] 清單之version(亦為資產網址之版本標籤與壓縮檔名所用之版本), 預設為package.json釘選之canvas版本
  * @returns {Object} { manifest(清單物件), tgz(壓縮檔位元組), nameAsset, urlAsset, members: [{ path, sha256, size, bytes }], bundleId }
  */
 function makeFakeBundle(fd, opt = {}) {
-    let { version = '3.2.3' } = opt
+    let { version = pinnedVersion() } = opt
+    let nameAsset = nameAssetOf(version)
+    let urlAsset = `https://github.com/Automattic/node-canvas/releases/download/v${version}/${nameAsset}`
     let members = [
         { path: 'build/Release/canvas.node', bytes: fill('MZ-node', 3000) },
         { path: 'build/Release/liba-1.dll', bytes: fill('MZ-a', 2000) },

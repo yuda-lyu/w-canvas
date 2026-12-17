@@ -31,7 +31,7 @@ A package for node-canvas (the official `canvas` package) that gets its native f
 
 > npm 12 does not run the install script of `canvas` (`prebuild-install`) by default, so after `npm i canvas` the file `build/Release/canvas.node` is missing and `require('canvas')` fails. `npm i w-canvas` therefore shows a warning that the install script of `canvas` is blocked: this is expected and harmless, `w-canvas` does not need that script. On first use `w-canvas` downloads the official prebuilt files of node-canvas from GitHub, verifies them against `bin/manifest.json` (SHA-256 and size of every file), puts them into the `build/Release` folder of the `canvas` package, and then loads `canvas`; see [External files](#外部執行檔).
 
-> The prebuilt files must be of the same version as the JavaScript of `canvas`, so `w-canvas` pins `canvas` to the exact version `3.2.3`. The official `canvas` package is used as it is (not modified, not copied).
+> The prebuilt files must be of the same version as the JavaScript of `canvas`, so `w-canvas` pins `canvas` to the exact version `3.2.5`. The official `canvas` package is used as it is (not modified, not copied).
 
 ## Installation
 
@@ -102,22 +102,22 @@ fs.writeFileSync('./demo.png', canvas.toBuffer('image/png'))
 
 ## 外部執行檔
 
-本套件執行時需要下列官方預建檔(node-canvas 之 `canvas.node` 與其相依之 44 個 dll,共 45 個檔,皆為執行所需;不含建置中繼檔),不含於 npm 包:
+本套件執行時需要下列官方預建檔(node-canvas 之 `canvas.node` 與其相依之 45 個 dll,共 46 個檔,皆為執行所需;不含建置中繼檔),不含於 npm 包:
 
 | 檔案組 | 用途 | 來源 |
 |---|---|---|
-| canvas(`canvas.node` 與 44 個 dll) | node-canvas 之原生核心(Cairo、Pango、librsvg 等) | `https://github.com/Automattic/node-canvas/releases/download/v3.2.3/canvas-v3.2.3-napi-v7-win32-x64.tar.gz`(官方版本標籤之資產,15,235,616 位元組) |
+| canvas(`canvas.node` 與 45 個 dll) | node-canvas 之原生核心(Cairo、Pango、librsvg 等) | `https://github.com/Automattic/node-canvas/releases/download/v3.2.5/canvas-v3.2.5-napi-v7-win32-x64.tar.gz`(官方版本標籤之資產,14,931,867 位元組) |
 
 - 為何要下載:npm 12 預設不執行 `canvas` 之安裝腳本(`prebuild-install -r napi || node-gyp rebuild`),`npm i` 時會警告被擋下(預期如此,與本套件無關,不必也不應為此設定 `allowScripts`),`build/Release/canvas.node` 因而不存在。本套件改在首次使用時依 `bin/manifest.json`(釘選版本標籤網址,逐檔記有 SHA-256 與大小)取得官方預建檔並校驗,安裝時不下載。npm 11 以前之安裝仍會執行 `canvas` 自己之安裝腳本,其所得 `build/Release` 內之檔與清單相符者略過、不符者(如自行編譯所得)會被官方預建檔取代。
-- 首次呼叫 `WCanvas()`(或預先呼叫 `WCanvas.ensureBins()`)時:下載官方預建檔(約 15 MB)→ 解出 45 個檔並逐檔以 SHA-256 與大小校驗 → 整組存於快取 `<套件根>/bin-cache/<組識別>/build/Release/`;`WCanvas()` 再把這 45 個檔複製到 `canvas` 套件(以 `require.resolve('canvas/package.json')` 所在)之 `build/Release`:已存在且雜湊相符者略過,否則先寫入同資料夾之暫存檔、驗證後再更名覆蓋(不會讀到半檔,多個行程同時首次呼叫皆可成功),最後載入 `canvas`。之後自快取取得(亦校驗),`build/Release` 內之檔被竄改或缺漏時下次呼叫即補正。
+- 首次呼叫 `WCanvas()`(或預先呼叫 `WCanvas.ensureBins()`)時:下載官方預建檔(約 15 MB)→ 解出 46 個檔並逐檔以 SHA-256 與大小校驗 → 整組存於快取 `<套件根>/bin-cache/<組識別>/build/Release/`;`WCanvas()` 再把這 46 個檔複製到 `canvas` 套件(以 `require.resolve('canvas/package.json')` 所在)之 `build/Release`:已存在且雜湊相符者略過,否則先寫入同資料夾之暫存檔、驗證後再更名覆蓋(不會讀到半檔,多個行程同時首次呼叫皆可成功),最後載入 `canvas`。之後自快取取得(亦校驗),`build/Release` 內之檔被竄改或缺漏時下次呼叫即補正。
 - 環境變數:
   - `W_BIN_CACHE=<資料夾>`:快取改放 `<資料夾>/w-canvas/`(套件所在之 `node_modules` 唯讀時使用,多套件可共用同一資料夾)。注意複製目標 `canvas` 套件之 `build/Release` 仍須可寫(首次呼叫時);唯讀部署請於建置映像時先呼叫一次。
-  - `W_BIN_MIRROR=<資料夾或 http(s) 網址>`:內網鏡像,先找鏡像再連 GitHub;結構為 `<鏡像>/w-canvas/<組識別>/build/Release/<檔>`(或壓縮檔 `<鏡像>/w-canvas/<sha256>/canvas-v3.2.3-napi-v7-win32-x64.tar.gz`)。鏡像之檔同樣以清單校驗,不符即不用。
+  - `W_BIN_MIRROR=<資料夾或 http(s) 網址>`:內網鏡像,先找鏡像再連 GitHub;結構為 `<鏡像>/w-canvas/<組識別>/build/Release/<檔>`(或壓縮檔 `<鏡像>/w-canvas/<sha256>/canvas-v3.2.5-napi-v7-win32-x64.tar.gz`)。鏡像之檔同樣以清單校驗,不符即不用。
   - `W_BIN_OFFLINE=1`:不連網,只用快取與鏡像;缺檔時 reject 帶 `code === 'E_OFFLINE_MISSING'` 之錯誤,其訊息只列缺之檔案組(組名)與準備方法,不帶路徑、sha256 與成員檔名;整組之應放位置(`cachePath` 為組資料夾,有設鏡像時另有 `mirrorPath`)與逐成員之路徑、sha256、大小、是否缺(`bundle.files[]`)、壓縮檔來源(`bundle.archives[]`)在錯誤物件之 `err.missing[]`(見下)。
 - 離線部署:
   1. 在可連網之電腦設 `W_BIN_CACHE=<空資料夾>`,呼叫 `WCanvas.ensureBins()` 一次(只取至快取,不放置;亦不檢查作業系統)。
   2. 把該資料夾整個帶到內網電腦,設 `W_BIN_MIRROR=<該資料夾>`(全離線時另設 `W_BIN_OFFLINE=1`)。
-- 離線缺檔時之放置位置自 `err.missing[]` 讀取(整組須備妥,45 檔皆缺或部分缺時皆列全組):
+- 離線缺檔時之放置位置自 `err.missing[]` 讀取(整組須備妥,46 檔皆缺或部分缺時皆列全組):
 
   ```js
   import WCanvas from 'w-canvas'
@@ -134,7 +134,7 @@ fs.writeFileSync('./demo.png', canvas.toBuffer('image/png'))
   }
   ```
 - 支援平台:本版只支援 `win32-x64`。其他平台若 `canvas` 自身之 `build/Release/canvas.node` 已存在(例如自行編譯),`WCanvas()` 直接載入它(不下載、不放置);否則 reject `E_PLATFORM`。
-- 版本綁定:預建檔須與 `canvas` 之 JavaScript 同版,本套件之 `dependencies` 釘選 `canvas` 之確切版本(目前 `3.2.3`),升版時 `canvas`、`bin/manifest.json` 一起改。已安裝之 `canvas` 版本與清單不同(例如專案以 `overrides` 強制其他版本)時 reject `E_VERSION`。
+- 版本綁定:預建檔須與 `canvas` 之 JavaScript 同版,本套件之 `dependencies` 釘選 `canvas` 之確切版本(目前 `3.2.5`),升版時 `canvas`、`bin/manifest.json` 一起改。已安裝之 `canvas` 版本與清單不同(例如專案以 `overrides` 強制其他版本)時 reject `E_VERSION`。
 - Windows 換版注意:`canvas.node` 與其 dll 被行程載入後無法覆蓋。本套件換版(清單內容不同)後,須先結束所有已載入舊版 `canvas` 之行程(node 服務、pm2、排程等)再呼叫,否則 reject `E_BIN_LOCKED`,訊息寫明被占用之檔(組內相對路徑)與處置,目標檔之絕對路徑在 `err.target`;已載入之行程不受影響。
 - 錯誤皆為帶 `code` 之 Error:`E_PLATFORM`、`E_CANVAS_MISSING`(找不到 `canvas` 套件)、`E_VERSION`、`E_BIN_LOCKED`、`E_COPY`(無法寫入 `canvas` 套件資料夾)、`E_CANVAS_LOAD`(放置後載入 `canvas` 失敗),以及取得預建檔時之 `E_OFFLINE_MISSING`、`E_HASH_MISMATCH`、`E_SIZE_MISMATCH`、`E_EXTRACT`、`E_MANIFEST`、`E_ARG`、`E_NETWORK`、`E_HTTP`、`E_TIMEOUT` 等。
 - `opt`(`WCanvas(opt)` 與 `WCanvas.ensureBins(opt)`):`undefined`、`null` 視為未給;給了須為一般物件,字串、數字、陣列、函數、類別實例、`Map` 等非一般物件或不可讀者 reject `E_ARG`(訊息 `invalid opt: must be a readable object`),先於任何下載。

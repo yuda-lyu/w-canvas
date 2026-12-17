@@ -7,12 +7,14 @@ import { Readable } from 'stream'
 import { pathToFileURL } from 'url'
 import { makeFakeBundle, sha256Of } from './tools/fakeBundle.mjs'
 import { makeFakePkg } from './tools/fakePkg.mjs'
+import { pinnedVersion } from './tools/pinned.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import placeBins from '../src/placeBins.mjs'
 
 
 //以假檔案組(3檔, tar.gz經System32之tar.exe建立, 本機HTTP伺服器扮GitHub版本標籤之資產網址)與假canvas(不載入原生模組)驗證WCanvas之流程、放置與錯誤碼, 不連外網, 全在行程內
-//真實預建檔(45檔)與真實載入canvas見api-WCanvas.test.mjs
+//真實預建檔(全組)與真實載入canvas見api-WCanvas.test.mjs
+//假檔案組之清單版本與假canvas之版本預設皆為釘選之canvas版本(package.json之dependencies.canvas, 見tools/pinned.mjs), 測試內不寫死版本; verOther為「已安裝而與清單不同版」之假版本(E_VERSION之案)
 describe(`WCanvas (fake bundle)`, function() {
     this.timeout(180000)
 
@@ -25,6 +27,8 @@ describe(`WCanvas (fake bundle)`, function() {
     let fetchOrig = globalThis.fetch
     let seq = 0
     let urlPath = null
+    let verPinned = pinnedVersion()
+    let verOther = '3.1.0' //與釘選版本不同之假版本(before內斷言其確實不同)
 
     //onWin, 本套件之預建檔只有win32-x64, 夾具以System32之tar.exe建立
     let onWin = process.platform === 'win32'
@@ -48,8 +52,9 @@ describe(`WCanvas (fake bundle)`, function() {
         }
         fs.rmSync(fdt, { recursive: true, force: true })
         fs.mkdirSync(fdt, { recursive: true })
+        assert.strict.notEqual(verOther, verPinned, 'verOther must differ from the pinned version')
         fb = makeFakeBundle(path.join(fdt, 'bundle'))
-        urlPath = `/Automattic/node-canvas/releases/download/v3.2.3/${fb.nameAsset}`
+        urlPath = new URL(fb.urlAsset).pathname //本機伺服器服務清單所載資產網址之路徑(fetch守門僅改寫主機)
         server = http.createServer((req, res) => {
             hits.push(req.url)
             if (req.url !== urlPath) {
@@ -1261,14 +1266,15 @@ describe(`WCanvas (fake bundle)`, function() {
 
         //版本綁定: 預建檔須與canvas之JS同版, 不同版時於放置前reject E_VERSION, build/Release不被寫入
         it(`should reject E_VERSION when the installed canvas differs from the version of the manifest, before placing anything`, async function() {
-            let t = await setup('version', { stubVersion: '3.1.0' })
+            let t = await setup('version', { stubVersion: verOther })
             let err = await catchErr(() => t.call())
             assert.strict.equal(err && err.code, 'E_VERSION', err && err.message)
-            assert.strict.equal(err.installed, '3.1.0')
-            assert.strict.equal(err.expected, '3.2.3')
-            assert.strict.equal(err.message.includes('3.1.0') && err.message.includes('3.2.3'), true, err.message)
+            assert.strict.equal(err.installed, verOther)
+            assert.strict.equal(err.expected, fb.manifest.version) //清單所載之版本(假檔案組之清單版本為釘選版本)
+            assert.strict.equal(err.expected, verPinned)
+            assert.strict.equal(err.message.includes(verOther) && err.message.includes(verPinned), true, err.message)
             //V20(裁4): 訊息保留兩個版本號與處置, 不帶canvas套件資料夾之路徑(改在結構欄位err.dir)
-            assert.strict.equal(err.message, 'w-canvas: canvas 3.1.0 is installed, but the prebuilt files of this w-canvas are for canvas 3.2.3. Install canvas 3.2.3 exactly (w-canvas pins that version; check overrides, resolutions or a hoisted canvas of another version).')
+            assert.strict.equal(err.message, `w-canvas: canvas ${verOther} is installed, but the prebuilt files of this w-canvas are for canvas ${verPinned}. Install canvas ${verPinned} exactly (w-canvas pins that version; check overrides, resolutions or a hoisted canvas of another version).`)
             assert.strict.deepStrictEqual(leaksOf(err.message), [], err.message)
             assert.strict.equal(err.dir, t.pkg.fdCanvas)
             assert.ok(Object.prototype.propertyIsEnumerable.call(err, 'dir'), 'dir must be an own enumerable field')
@@ -1292,8 +1298,8 @@ describe(`WCanvas (fake bundle)`, function() {
             }
             let t1 = await setup('shapePlat')
             shape(await catchErr(() => t1.call({ platform: 'linux', arch: 'x64' })), 'E_PLATFORM', { platform: 'linux', arch: 'x64' }, false)
-            let t2 = await setup('shapeVer', { stubVersion: '3.1.0' })
-            shape(await catchErr(() => t2.call()), 'E_VERSION', { installed: '3.1.0', expected: '3.2.3', dir: t2.pkg.fdCanvas }, false)
+            let t2 = await setup('shapeVer', { stubVersion: verOther })
+            shape(await catchErr(() => t2.call()), 'E_VERSION', { installed: verOther, expected: verPinned, dir: t2.pkg.fdCanvas }, false)
             let t3 = await setup('shapeLoad')
             let errLoad = await withEnv({ W_CANVAS_STUB_FAIL: '1' }, async() => {
                 return await catchErr(() => t3.call())
@@ -1350,7 +1356,7 @@ describe(`WCanvas (fake bundle)`, function() {
         //fsReadJson去除UTF-8之BOM: canvas套件之package.json帶BOM(部分編輯器存檔所致)時照常讀取版本, 不被誤判為找不到canvas套件
         it(`should read the version from a package.json of canvas that starts with a UTF-8 BOM`, async function() {
             let t = await setup('bomPkgJson')
-            fs.writeFileSync(path.join(t.pkg.fdCanvas, 'package.json'), `\u{FEFF}${JSON.stringify({ name: 'canvas', version: '3.2.3', main: 'index.js' })}`)
+            fs.writeFileSync(path.join(t.pkg.fdCanvas, 'package.json'), `\u{FEFF}${JSON.stringify({ name: 'canvas', version: verPinned, main: 'index.js' })}`)
             let C = await t.call()
             assert.strict.equal(C.stub, true)
         })

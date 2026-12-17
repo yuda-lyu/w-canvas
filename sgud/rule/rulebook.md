@@ -7,7 +7,7 @@
 - 依據: 制式規格〈外部執行檔之存放下載校驗與離線〉(以下「規格」,條號 S/M/D/O/E/T 為其條號);使用者 2026-11-01 定案新增本套件(Gitea #32,使用端提出):canvas 3.2.3 之安裝腳本被 npm 12 擋下,`build/Release/canvas.node` 不存在,比照 w-ffmpeg 等於執行階段經 wsemi `fsEnsureBins` 取得並校驗官方預建檔,**載入方式採方案①**(複製到 canvas 套件之 `build/Release` 再載入官方 npm 之 canvas).**規格為上游真理源,本條只記本套件須長成什麼樣**;與規格不一致時以規格為準並回報主控.
 - 單一擁有者: 取得一律經 `src/ensureBins.mjs`(一行 `fsEnsureBins('bin/manifest.json', { pkgRoot, callerOpt: opt })`,`pkgRoot` 固定為本套件根;使用者之 `opt` 原樣交 wsemi 之 `callerOpt`,由其一處檢測與取鍵,`pkgRoot`、`floatingManifestUrl`、`callerOpt`、`path`、`fs`、`crypto`、`Readable`、`pipeline`、`spawn` 九鍵不讀不採用;套件端不自寫展開、刪鍵與無效輸入之處置,需 wsemi ≥ 1.9.114,本套件為 ^1.9.115);下載、快取、鏡像、校驗、tgz 解出與離線全由 wsemi 負責(需 wsemi ≥ 1.9.38,tgz 自該版起).**套件端不得自寫下載、快取、鏡像、校驗、解壓**(E2).
 - 規則:
-  1. 清單 `bin/manifest.json`(`mode: "pinned"`、無 `commit`:只有廠商檔,無 repo 內之檔)一律由 `toolg/genBinManifest.mjs` 依官方預建檔之實際內容產生,不手寫 sha256(M1);頂層 `version` 為內附預建檔之版本(= canvas 版本);檔案組 `canvas`(M6)含 1 個壓縮檔(`url` 為官方版本標籤之資產網址,非 `releases/latest`,S3/M2;`extract.type` 為 `tgz`)與其 45 個成員(`build/Release/canvas.node` 與 44 個 dll,逐檔 sha256 與大小);**建置中繼檔**(`binding.sln`、`canvas.vcxproj`、`.filters`、`config.gypi`)與執行無關,不列入.壓縮檔之雜湊以 GitHub release API 公告之 asset digest 核對(M3,工具自動核對,取不到才於 note 載明「首次下載自算」).
+  1. 清單 `bin/manifest.json`(`mode: "pinned"`、無 `commit`:只有廠商檔,無 repo 內之檔)一律由 `toolg/genBinManifest.mjs` 依官方預建檔之實際內容產生,不手寫 sha256(M1);頂層 `version` 為內附預建檔之版本(= canvas 版本);檔案組 `canvas`(M6)含 1 個壓縮檔(`url` 為官方版本標籤之資產網址,非 `releases/latest`,S3/M2;`extract.type` 為 `tgz`)與其全部成員(現為 46 個:`build/Release/canvas.node` 與 45 個 dll,逐檔 sha256 與大小;檔數隨 canvas 版本而變,以清單為準);**建置中繼檔**(`binding.sln`、`canvas.vcxproj`、`.filters`、`config.gypi`)與執行無關,不列入.壓縮檔之雜湊以 GitHub release API 公告之 asset digest 核對(M3,工具自動核對,取不到才於 note 載明「首次下載自算」).
   2. 預建檔不入 git、不入 npm 包(本套件 repo 不鏡像,S3);npm 包 `bin/` 下只有 `bin/manifest.json`(S1):`.npmignore` 首段完整抄錄 `.gitignore`(含 `CLAUDE*.md`、`test/_tmp`、`/bin-cache/`),其後加註「第 1 條」並只加 `/bin/*`、`!/bin/manifest.json`(依 dspec〈自有套件之npm發布範圍〉原則 2 第 1 條、原則 3,不列 `sgud`:`sgud/` 隨包發布,原則 4);`.gitignore` 含 `/bin-cache/`、`test/_tmp`、`CLAUDE*.md`(不得加 `!CLAUDE.md`,也不得排除 `sgud`);`.gitattributes` 為 `bin/** binary`.
   2a. 套件測試之 npm 包檢查(dspec〈自有套件之npm發布範圍〉原則 2〈套件測試之 npm 包檢查〉①②,2026-11-02 使用者裁示 A):`npm pack --dry-run --json` 之清單①**不得入包**只列外部執行檔與壓縮檔(`.exe`、`.dll`、`.node`、`.msi`、`.zip`、`.7z`、`.gz`、`.tgz`)、`bin/` 除 `manifest.json` 外之檔(含 `bin-cache/`)、`CLAUDE*.md`、`tmp/`、`test/_tmp/`、`.env`;`sgud/`、`docs/`(含 `docs/dist/`)、`test/`、`toolg/`、`script.txt`、開發設定檔依原則 1 隨包,**測試不得斷言其不在**;並斷言 `sgud/`、`test/tools/` 之 git 版控檔逐一在包內(`git ls-files`);②**大小上限只計 `src/`、`dist/`、`bin/`**:總和 < 1MB、單檔 ≤ 500KB(整包含 `docs/` 約 1.1MB tarball,不計).本套件 2026-11-02 實測執行期 6 檔 244103 位元組、最大 114904.
   3. 首次使用時下載(D1);**不得**有 `postinstall`/`install`/`preinstall`/`prepare`.npm 12 擋下 canvas 之安裝腳本為預期,README 已說明,不要求使用端設 `allowScripts`.
@@ -17,8 +17,8 @@
   7. 執行期(程式設計,與建置腳本無關):套件根於 `src/ensureBins.mjs` 以 `import.meta.url` 推得,`dist/` 與 `src/` 皆須位於套件根之下一層(裝在專案內時 `dist/w-canvas.umd.js` 位於 `node_modules/w-canvas/dist/`,快取仍取至其套件根之 `bin-cache/`).
 - 盤點指令: Grep `src/` 搜 `fsDownloadFile|fsMergeFiles|w-zip|fetch\(|github\.com|child_process|tar\.exe`(應無命中,測試 `unit-binManifest` 內有同判準);`scan-bins` 盤點工具(主控工具,以本套件為範圍,應為 OK);`npm pack --dry-run`(`bin/` 下只見 `bin/manifest.json`).
 - 站點全集與判準(2026-11-01): 取得入口只有 `src/ensureBins.mjs` 一處(`src/WCanvas.mjs` 經它).
-- 已知限制: ①快取夾(預設 `<套件根>/bin-cache/<組識別>/`)須可寫(首次取得時),`node_modules` 唯讀之部署設 `W_BIN_CACHE`;但放置目標 canvas 套件之 `build/Release` 同樣須在首次呼叫時可寫(見 R-CANVAS-PLACE-01);②信任假設同規格 D6;③清單之 `extract.files` 只列 45 個執行檔,壓縮檔內之建置中繼檔不解出;④本版只有 win32-x64 一組,日後加他平台時於清單新增組(組名須含平台,`WCanvas` 依平台挑組)並調整 R-CANVAS-API-01.
-- 測試: `test/unit-binManifest.test.mjs`(M1/M2/M3/M6、45 成員、fsEnsureBins schema、版本三處同步、D1/E2、README O5、S5、T1 先放誘餌檔、規則 2a 之 npm 包檢查案)、`test/api-WCanvas.test.mjs`(真實官方資產:首次下載、第二次快取、離線與鏡像、竄改、預取)、`test/unit-WCanvas.test.mjs`(假組:鏡像壓縮檔)、`test/unit-dist.test.mjs`(規則 6、7:副本並指定 cwd 執行 `toolg/gDistRollup.mjs`,驗 dist 之 external 三分支、匯出、自子資料夾 cwd 取至套件根之 `bin-cache/`).T8(主幹模式)不適用.
+- 已知限制: ①快取夾(預設 `<套件根>/bin-cache/<組識別>/`)須可寫(首次取得時),`node_modules` 唯讀之部署設 `W_BIN_CACHE`;但放置目標 canvas 套件之 `build/Release` 同樣須在首次呼叫時可寫(見 R-CANVAS-PLACE-01);②信任假設同規格 D6;③清單之 `extract.files` 只列執行所需之檔(現為 46 個),壓縮檔內之建置中繼檔不解出;④本版只有 win32-x64 一組,日後加他平台時於清單新增組(組名須含平台,`WCanvas` 依平台挑組)並調整 R-CANVAS-API-01.
+- 測試: `test/unit-binManifest.test.mjs`(M1/M2/M3/M6、成員不變式〔皆在 `build/Release`、`canvas.node` 恰一個、其餘皆 dll、不分大小寫不重複、不含建置中繼檔、版本與壓縮檔網址／檔名含釘選版本;不寫死檔數與版本,見 R-CANVAS-VER-01 之 2〕、fsEnsureBins schema、版本三處同步、D1/E2、README O5〔含 README 之網址、大小、檔數與清單一致〕、S5、T1 先放誘餌檔、規則 2a 之 npm 包檢查案)、`test/api-WCanvas.test.mjs`(真實官方資產:首次下載、第二次快取、離線與鏡像、竄改、預取)、`test/unit-WCanvas.test.mjs`(假組:鏡像壓縮檔)、`test/unit-dist.test.mjs`(規則 6、7:副本並指定 cwd 執行 `toolg/gDistRollup.mjs`,驗 dist 之 external 三分支、匯出、自子資料夾 cwd 取至套件根之 `bin-cache/`).T8(主幹模式)不適用.
 
 ## R-CANVAS-PLACE-01 放置步驟:把檔案組複製到 canvas 套件之 build/Release(單一擁有者 `src/placeBins.mjs`)
 
@@ -33,7 +33,7 @@
   6. 不動 build/Release 內清單以外之檔.
 - 已知限制: ①換版(清單內容不同)時,舊版 canvas.node 若仍被他行程載入則 `E_BIN_LOCKED`,須先結束之(README 已寫);②行程於複製中途被殺,同資料夾會遺留 `*.tmp`(不影響載入,下次呼叫不清理,可手動刪);③本套件不負責還原被覆蓋之自行編譯 canvas.node(win32-x64 下一律以官方預建檔為準).
 - 盤點指令: Grep `src/` 搜 `writeFile|copyFile|rename` 確認只有 `placeBins.mjs` 寫入 canvas 資料夾.
-- 測試: `test/unit-WCanvas.test.mjs`(放置、修補、暫存檔更名、E_HASH_MISMATCH、已相符視為成功、E_BIN_LOCKED〔唯讀檔模擬〕、重試、E_COPY、行程內共用、`attempts`／`delayMs` 之範圍與預設、`null` opt、各鍵只讀一次、debug 警告),`test/api-WCanvas.test.mjs`(真實 45 檔:首次、第二次、build/Release 竄改修補、3 行程同時首次 ×3 輪、真實載入中 canvas.node 之 E_BIN_LOCKED 與結束後可覆蓋).
+- 測試: `test/unit-WCanvas.test.mjs`(放置、修補、暫存檔更名、E_HASH_MISMATCH、已相符視為成功、E_BIN_LOCKED〔唯讀檔模擬〕、重試、E_COPY、行程內共用、`attempts`／`delayMs` 之範圍與預設、`null` opt、各鍵只讀一次、debug 警告),`test/api-WCanvas.test.mjs`(真實預建檔之全組:首次、第二次、build/Release 竄改修補、3 行程同時首次 ×3 輪、真實載入中 canvas.node 之 E_BIN_LOCKED 與結束後可覆蓋).
 
 ## R-CANVAS-API-01 入口 `WCanvas(opt)`:流程、回傳、錯誤碼與 opt 檢測
 
@@ -53,8 +53,9 @@
 
 ## R-CANVAS-VER-01 預建檔與 canvas 之 JS 同版(三處同步)
 
-- 規則: `package.json` 之 `dependencies.canvas`(**確切版本**,非範圍)、`bin/manifest.json` 頂層 `version`、清單內壓縮檔網址之版本標籤 `v<版本>` 三者必須相同(`unit-binManifest` 比對);升 canvas 版本時:改 `package.json` → `node toolg/genBinManifest.mjs`(自動核對 GitHub digest,重算 45 成員)→ 看成員數是否仍為 45(不是則同步改測試與本帳本)→ `npm i` → 全套測試 → 發布;已安裝之 canvas 版本與清單不同時 `E_VERSION`.
-- 測試: `test/unit-binManifest.test.mjs`(版本三處同步、已安裝版本)、`test/unit-WCanvas.test.mjs`(E_VERSION).
+- 規則 1: `package.json` 之 `dependencies.canvas`(**確切版本**,非範圍)、`bin/manifest.json` 頂層 `version`、清單內壓縮檔網址之版本標籤 `v<版本>` 三者必須相同(`unit-binManifest` 比對);升 canvas 版本時:改 `package.json` → `node toolg/genBinManifest.mjs`(自動核對 GitHub digest,重算全部成員)→ `npm i` → 改 README〈Core〉與〈外部執行檔〉之版本、壓縮檔網址與檔名、dll 數、檔數、壓縮檔大小(README 案比對清單,未改即紅)與 `sgud/` 現況描述 → 全套測試 → 發布;已安裝之 canvas 版本與清單不同時 `E_VERSION`.
+- 規則 2(2026-12-17 增)測試與夾具不寫死版本事實: 釘選版本、壓縮檔名、檔數、`placed` 之 total 與 skip 數、壓縮檔大小等隨 canvas 版本而變之值,一律取自 `package.json` 之 `dependencies.canvas` 與 `bin/manifest.json`(單一來源 `test/tools/pinned.mjs`:`pinnedVersion`、`manifestOf`、`nameAssetOf`),測試與夾具內不出現具體版本號(假之「不同版」`verOther` 除外,其於 `before` 斷言不等於釘選版本)或檔數,案名不含數字;清單之成員只斷言不變式(見 R-BIN-EXE-01 之測試),不以檔數斷言代之,避免循環驗證.盤點指令: `git grep -n --untracked -E "\b45\b|\b44\b|3\.2\.[0-9]+" -- test`(預期只命中與版本事實無關者:`unit-WCanvas.test.mjs` 之重試等待算式「45 秒」註解);另可由 `bin/manifest.json` 之版本與檔數換算,於 `package.json` 升版後不改測試而全套仍綠為實證.
+- 測試: `test/unit-binManifest.test.mjs`(版本三處同步、已安裝版本、成員不變式、README 與清單一致)、`test/unit-WCanvas.test.mjs`(E_VERSION;假檔案組之版本預設為釘選版本)、`test/api-WCanvas.test.mjs`(真實資產之檔數、壓縮檔名取自清單與釘選版本)、`test/tools/pinned.mjs`(單一來源).
 
 ## 變更紀錄
 
@@ -73,3 +74,5 @@
   ③R-CANVAS-PLACE-01 之 3、R-CANVAS-API-01 之 5、5a(錯誤之固定詞彙,刪除 `src/errCause.mjs` 與 `test/unit-errCause.test.mjs`):改前錯誤碼以字面形狀(英數底線 1~64 字)放行、以屬性存取讀取(存取器之 `code` 會被執行與採用)、`detail` 為 `detailOf`(`null` 為 `'null'`、`undefined` 為 `'undefined'`、`{ message: 5 }` 與 `{}` 為 `'[object Object]'`、`message` 存取器拋錯與已撤銷之 Proxy 為 `'unreadable error'`);改後經 `getDiagBriefErr(err, { format: 'error' })` 與 `getErrorMessage`:碼須在其允許集合內(29 碼由有碼變無碼,見 5a),只讀自有資料屬性之 `code`,`detail` 對應為 `''`、`''`、`'5'`、`'{}'`、`'[object Error]'`、`''`;Error 與字串丟出值、集合內之碼、`canvas-load` 事件欄位不變.
   ④R-CANVAS-API-01 之 7(`src/WCanvas.mjs`):改前 `getTrace(fwd)` 傳入整個轉傳物件,改後 `getTrace({ onTrace: fwd.onTrace })`;`getTrace` 只讀 `onTrace`、轉傳物件之 `onTrace` 為資料屬性,故無可觀察之差異(`onTrace` 讀取次數仍為 1,由既有之每鍵只讀一次案釘住).
   ⑤`src/checkOpt.mjs` 不再具名匯出 `errOpt`(原只供已刪之 `forwardOpt` 使用,改後僅檔內使用);預設匯出不變.
+
+- 2026-12-17 canvas 升 3.2.5(排程第 1110 項,使用者已核准;`src/` 未動):R-CANVAS-VER-01 增規則 2「測試與夾具不寫死版本事實」;R-BIN-EXE-01 之清單成員描述由「45 個成員(44 個 dll)」改為「現為 46 個(45 個 dll),以清單為準」,成員之測試由檔數斷言改為不變式斷言;`unit-binManifest` 之 README 案增比對清單之網址、大小、檔數;新增 `test/tools/pinned.mjs`(單一來源).歷史紀錄(R-CANVAS-PLACE-01 之 3a 於 2026-12-14 量測之「首次放置 45 檔」、重試等待之算式「45 秒」)與各舊日期之變更紀錄保留原文.

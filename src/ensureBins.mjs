@@ -8,7 +8,7 @@ let pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 
 /**
- * 取得本套件之外部執行檔: 檔案組canvas(官方預建檔之canvas.node與其44個dll, 共45檔)
+ * 取得本套件之外部執行檔: 檔案組canvas(官方預建檔之canvas.node與其相依之dll, 檔數依bin/manifest.json)
  *
  * 首次使用時下載(或自鏡像取得)官方預建檔(tar.gz)，解出後逐檔以bin/manifest.json之SHA-256與大小校驗，整組原子放入快取，之後自快取取得(亦校驗，一檔不符即整組重取)，安裝時不下載
  * 規格: 外部執行檔之存放下載校驗與離線(制式規格)§6、M6; 實作為wsemi之fsEnsureBins, 本套件不另寫下載、快取、鏡像、校驗與解壓

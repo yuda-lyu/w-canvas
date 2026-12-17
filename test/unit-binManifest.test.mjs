@@ -6,9 +6,11 @@ import { execSync, execFileSync } from 'child_process'
 import fsEnsureBins from 'wsemi/src/fsEnsureBins.mjs'
 import ensureBinsOwn from '../src/ensureBins.mjs'
 import * as nsMain from '../src/WCanvas.mjs'
+import { pinnedVersion, manifestOf, nameAssetOf } from './tools/pinned.mjs'
 
 
 //規格: 外部執行檔之存放下載校驗與離線(制式規格) S1、S3、S5、M1、M2、M3、M6、D1、D5、E2、O5、§8 T1; 清單為官方預建檔(廠商檔, 釘選版本標籤)之檔案組canvas
+//版本、檔數、壓縮檔名與大小皆不寫死: 釘選版本取自package.json之dependencies.canvas, 清單取自bin/manifest.json(單一來源見tools/pinned.mjs, 清單在it內讀, 缺清單時單案失敗而非整檔載入失敗)
 describe(`bin/manifest.json`, function() {
     this.timeout(180000)
 
@@ -16,10 +18,6 @@ describe(`bin/manifest.json`, function() {
     let fdDecoy = './bin-cache/__decoy__'
     let fpDecoyBin = './bin/__decoy__.dll'
 
-    //manifestOf, 清單在it內讀(缺清單時單案失敗而非整檔載入失敗)
-    let manifestOf = () => {
-        return JSON.parse(fs.readFileSync('bin/manifest.json', 'utf8'))
-    }
     let pkgOf = () => {
         return JSON.parse(fs.readFileSync('package.json', 'utf8'))
     }
@@ -43,7 +41,7 @@ describe(`bin/manifest.json`, function() {
     //M1、M2、M6、S3
     it(`should declare the pinned manifest of this package with one bundle of the official asset, tagged with the version of canvas (M1, M2, M6, S3)`, function() {
         let manifest = manifestOf()
-        let version = pkgOf().dependencies.canvas
+        let version = pinnedVersion()
         assert.strict.equal(manifest.schema, 1)
         assert.strict.equal(manifest.pkg, 'w-canvas')
         assert.strict.equal(manifest.mode, 'pinned')
@@ -62,35 +60,48 @@ describe(`bin/manifest.json`, function() {
         let a = b.archives[0]
 
         //S3: 廠商檔不鏡像, 網址為版本標籤之資產網址(非releases/latest)
-        assert.strict.equal(a.url, `https://github.com/Automattic/node-canvas/releases/download/v${version}/canvas-v${version}-napi-v7-win32-x64.tar.gz`)
+        assert.strict.equal(a.url, `https://github.com/Automattic/node-canvas/releases/download/v${version}/${nameAssetOf(version)}`)
         assert.strict.equal(/^[0-9a-f]{64}$/.test(a.sha256), true)
         assert.strict.equal(Number.isInteger(a.size) && a.size > 0, true)
         assert.strict.equal(a.extract.type, 'tgz')
         assert.strict.equal(typeof a.note, 'string') //M3: 雜湊來源之說明
     })
 
-    //①: 45個成員(canvas.node與44個dll)皆在build/Release、各附sha256與大小; 建置中繼檔不列
-    it(`should list exactly the 45 runtime files of build/Release (canvas.node and 44 dll), each with sha256 and size, and none of the build files`, function() {
-        let files = manifestOf().bundles[0].archives[0].extract.files
-        assert.strict.equal(files.length, 45)
+    //①: 清單只列執行需要之檔(canvas.node與其dll), 皆在build/Release、各附sha256與大小; 建置中繼檔不列
+    //斷言為不變式而非檔數: 每檔皆在build/Release、canvas.node恰一個、其餘皆為dll、不分大小寫不重複、不含建置中繼檔(binding.sln、canvas.vcxproj、canvas.vcxproj.filters、config.gypi)、清單之version等於釘選版本、壓縮檔網址之版本標籤與檔名皆含該版本
+    //(檔數隨官方預建檔之版本而變, 由真實預建檔實際載入canvas並出圖之api-WCanvas.test.mjs證明此組足以執行, 不在此寫死)
+    it(`should list only the runtime files of build/Release (one canvas.node and the dll it needs), each with sha256 and size, none of the build files, and tag the asset with the pinned version`, function() {
+        let manifest = manifestOf()
+        let version = pinnedVersion()
+        let a = manifest.bundles[0].archives[0]
+        let files = a.extract.files
         let paths = files.map((v) => v.path)
-        assert.strict.equal(new Set(paths.map((v) => v.toLowerCase())).size, 45) //不分大小寫不重複
+        assert.strict.equal(files.length >= 2, true, 'canvas.node and at least one dll') //canvas.node加其相依之dll
+        assert.strict.equal(new Set(paths.map((v) => v.toLowerCase())).size, files.length) //不分大小寫不重複
         for (let f of files) {
-            assert.strict.equal(/^build\/Release\/[A-Za-z0-9._+-]+$/.test(f.path), true, f.path)
+            assert.strict.equal(/^build\/Release\/[A-Za-z0-9._+-]+$/.test(f.path), true, f.path) //皆在build/Release之直接下層
             assert.strict.equal(/^[0-9a-f]{64}$/.test(f.sha256), true, f.path)
             assert.strict.equal(Number.isInteger(f.size) && f.size > 0, true, f.path)
             assert.strict.equal(/\.(sln|vcxproj|filters|gypi)$/i.test(f.path), false, f.path) //建置中繼檔與執行無關
         }
-        assert.strict.deepStrictEqual(paths.filter((v) => v.endsWith('.node')), ['build/Release/canvas.node'])
-        assert.strict.equal(paths.filter((v) => v.endsWith('.dll')).length, 44)
-        assert.strict.equal(paths.filter((v) => !v.endsWith('.node') && !v.endsWith('.dll')).length, 0)
+        let names = paths.map((v) => path.posix.basename(v).toLowerCase())
+        for (let n of ['binding.sln', 'canvas.vcxproj', 'canvas.vcxproj.filters', 'config.gypi']) {
+            assert.strict.equal(names.includes(n), false, `${n} is a build file, not a runtime file`)
+        }
+        assert.strict.deepStrictEqual(paths.filter((v) => v.endsWith('.node')), ['build/Release/canvas.node']) //canvas.node恰一個
+        assert.strict.equal(paths.filter((v) => !v.endsWith('.node') && !v.endsWith('.dll')).length, 0) //其餘皆為dll
         assert.strict.equal(files.find((v) => v.path.endsWith('canvas.node')).size > 100000, true)
 
         //組內之檔須能組成同一組(canvas.node與其dll相鄰, 規格M6): 同一資料夾
         assert.strict.equal(new Set(paths.map((v) => path.posix.dirname(v))).size, 1)
+
+        //版本: 清單之version等於釘選版本; 壓縮檔網址之版本標籤與檔名皆含該版本(預建檔與canvas之JS同版)
+        assert.strict.equal(manifest.version, version)
+        assert.strict.equal(a.url.includes(`/download/v${version}/`), true, a.url)
+        assert.strict.equal(a.url.endsWith(`/${nameAssetOf(version)}`), true, a.url)
     })
 
-    //M1、M2: 清單通過wsemi之fsEnsureBins之schema檢查; 離線且快取為空時為E_OFFLINE_MISSING(缺檔, 列全組45檔), 不連網
+    //M1、M2: 清單通過wsemi之fsEnsureBins之schema檢查; 離線且快取為空時為E_OFFLINE_MISSING(缺檔, 列全組之各檔), 不連網
     it(`should pass the schema check of fsEnsureBins (M1, M2), asking for the bundle canvas as a whole`, async function() {
         let err = null
         try {
@@ -102,7 +113,9 @@ describe(`bin/manifest.json`, function() {
         assert.strict.equal(err && err.code, 'E_OFFLINE_MISSING', err && err.message)
         assert.strict.equal(err.missing.length, 1)
         assert.strict.equal(err.missing[0].name, 'canvas')
-        assert.strict.equal(err.missing[0].bundle.files.length, 45)
+        let members = manifestOf().bundles[0].archives[0].extract.files
+        assert.strict.equal(err.missing[0].bundle.files.length, members.length) //整組須備妥: 缺之檔列全組, 與清單之成員逐一相同
+        assert.strict.deepStrictEqual(err.missing[0].bundle.files.map((v) => v.path).sort(), members.map((v) => v.path).sort())
         assert.strict.equal(fs.existsSync(`${fdt}/cache`), false) //離線缺檔不留空夾
     })
 
@@ -159,7 +172,16 @@ describe(`bin/manifest.json`, function() {
             assert.strict.equal(sec.includes(k), true, `README section lacks ${k}`)
         }
         assert.strict.equal(/npm 12/.test(c) && /allowScripts|安裝腳本/.test(c), true, 'README must explain that npm 12 blocks the install script of canvas')
-        assert.strict.equal(c.includes(pkgOf().dependencies.canvas), true, 'README must name the pinned canvas version')
+        assert.strict.equal(c.includes(pinnedVersion()), true, 'README must name the pinned canvas version')
+
+        //README之外部執行檔一節須與清單一致(版本、壓縮檔網址、大小、檔數皆取自清單, 不寫死): 升版而README仍為舊事實即紅
+        let a = manifestOf().bundles[0].archives[0]
+        let n = a.extract.files.length
+        let nDll = a.extract.files.filter((v) => v.path.endsWith('.dll')).length
+        assert.strict.equal(sec.includes(a.url), true, 'README must give the archive url of the manifest')
+        assert.strict.equal(sec.includes(`${a.size.toLocaleString('en-US')} 位元組`), true, 'README must give the archive size of the manifest')
+        assert.strict.equal(sec.includes(`${nDll} 個 dll,共 ${n} 個檔`), true, 'README must give the dll count and the file count of the manifest')
+        assert.strict.equal(sec.includes(`解出 ${n} 個檔`) && sec.includes(`這 ${n} 個檔`) && sec.includes(`${n} 檔皆缺`), true, 'README must give the file count of the manifest wherever it counts the files')
     })
 
     //S5、M1補充F12、指引文件規則: 快取與測試暫存不入版控, CLAUDE*.md不入版控, sgud/入版控, bin/視為二進位

@@ -7,9 +7,10 @@ import { makeFakePkg } from './tools/fakePkg.mjs'
 import spawnChild from './tools/child.mjs'
 import { decodePng, countDark, pixelAt } from './tools/png.mjs'
 import placeBins from '../src/placeBins.mjs'
+import { manifestOf, nameAssetOf } from './tools/pinned.mjs'
 
 
-//真實之官方預建檔(node-canvas v3.2.3 napi-v7 win32-x64, 45檔)與真實之canvas JS: 以子行程呼叫WCanvas(Windows下載入之DLL會被鎖, 故載入canvas者皆在子行程)
+//真實之官方預建檔(釘選版本之node-canvas napi-v7 win32-x64預建檔; 版本、檔數、壓縮檔名皆取自package.json與bin/manifest.json, 不寫死, 見tools/pinned.mjs)與真實之canvas JS: 以子行程呼叫WCanvas(Windows下載入之DLL會被鎖, 故載入canvas者皆在子行程)
 //首案(②)連網自GitHub取得官方資產(15MB, 約數秒), 其快取(<W_BIN_CACHE>/w-canvas/<組識別>/, 結構同鏡像)為其後各案之鏡像來源, 其餘案不連外網(子行程預載fetch守門)
 //假套件根(test/_tmp/api-WCanvas/<案名>-<序>/)內含本套件src/之副本與node_modules/canvas之副本(不含build/), 不動本套件自身之node_modules/canvas
 describe(`WCanvas (real prebuilt files)`, function() {
@@ -17,9 +18,10 @@ describe(`WCanvas (real prebuilt files)`, function() {
 
     let onWin = process.platform === 'win32'
     let fdt = path.resolve('./test/_tmp/api-WCanvas')
-    let manifest = JSON.parse(fs.readFileSync('bin/manifest.json', 'utf8'))
+    let manifest = manifestOf()
     let archive = manifest.bundles[0].archives[0]
     let members = archive.extract.files
+    let nMembers = members.length //全組之檔數(取自清單)
     let names = members.map((v) => path.posix.basename(v.path)).sort()
     let sha256Of = (b) => crypto.createHash('sha256').update(b).digest('hex')
     let bundleId = sha256Of(Buffer.from([...members].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)).map((m) => `${m.sha256}  ${m.path}\n`).join('')))
@@ -81,7 +83,7 @@ describe(`WCanvas (real prebuilt files)`, function() {
         return seedPromise
     }
 
-    //checkFolder, 資料夾內恰為清單之45檔且各檔sha256與大小相符(無暫存檔、無多餘檔); relBase為清單路徑相對之資料夾
+    //checkFolder, 資料夾內恰為清單之全組檔案且各檔sha256與大小相符(無暫存檔、無多餘檔); fdBase為清單路徑相對之資料夾
     let checkFolder = (fdBase, title) => {
         assert.strict.deepStrictEqual(fs.readdirSync(path.join(fdBase, 'build', 'Release')).sort(), names, title)
         for (let m of members) {
@@ -139,7 +141,7 @@ describe(`WCanvas (real prebuilt files)`, function() {
     })
 
     //②: 連網。清單說明: 首次調用下載官方資產並逐檔校驗、複製到canvas套件、載入、畫矩形與中英文字輸出PNG
-    it(`should download the official asset on the first call, verify each file, place the 45 files into canvas build/Release, and draw a rectangle and Chinese and English text into a decodable PNG`, async function() {
+    it(`should download the official asset on the first call, verify each file, place every file of the manifest into canvas build/Release, and draw a rectangle and Chinese and English text into a decodable PNG`, async function() {
         let pkg = newPkg('first')
         let log = path.join(fdt, 'first-fetch.log')
         let r = await run(pkg, { cache: seedRoot, block: false, log })
@@ -147,12 +149,12 @@ describe(`WCanvas (real prebuilt files)`, function() {
         let ts = typesOf(r)
         assert.strict.equal(ts.includes('download') && ts.includes('downloaded') && ts.includes('extract') && ts.includes('publish') && ts.includes('ready'), true, ts.join())
         assert.strict.equal(eventOf(r, 'cache').hit, false)
-        assert.strict.equal(eventOf(r, 'download').file, 'canvas-v3.2.3-napi-v7-win32-x64.tar.gz')
+        assert.strict.equal(eventOf(r, 'download').file, nameAssetOf()) //官方資產之檔名由釘選版本導出(package.json之dependencies.canvas)
         assert.strict.equal(eventOf(r, 'downloaded').ok, true)
         assert.strict.equal(eventOf(r, 'publish').result, 'placed')
-        assert.strict.deepStrictEqual(placedOf(r), { total: 45, copied: 45, skipped: 0, exists: 0 })
+        assert.strict.deepStrictEqual(placedOf(r), { total: nMembers, copied: nMembers, skipped: 0, exists: 0 })
 
-        //快取(整組45檔)與canvas套件之build/Release皆逐檔相符
+        //快取(整組)與canvas套件之build/Release皆逐檔相符
         checkFolder(seedGroup, 'cache')
         checkFolder(pkg.fdCanvas, 'build/Release')
         assert.strict.equal(fs.existsSync(path.join(pkg.fdCanvas, 'build', 'binding.sln')), false) //建置中繼檔不放置
@@ -161,7 +163,7 @@ describe(`WCanvas (real prebuilt files)`, function() {
     })
 
     //③: 第二次呼叫自快取取得, 不再下載(事件斷言); 放置全略過; 輸出與首次相同
-    it(`should take the second call from the cache without downloading, skip all 45 files, and render the same picture`, async function() {
+    it(`should take the second call from the cache without downloading, skip every file, and render the same picture`, async function() {
         await ensureSeed()
         let pkg = newPkg('second')
         let r1 = await run(pkg, { cache: seedRoot, mirror: '', offline: false })
@@ -172,9 +174,9 @@ describe(`WCanvas (real prebuilt files)`, function() {
         let ts = typesOf(r2)
         assert.strict.equal(ts.some((v) => ['download', 'downloaded', 'extract', 'publish'].includes(v)), false, ts.join())
         assert.strict.equal(eventOf(r2, 'cache').hit, true)
-        assert.strict.deepStrictEqual(placedOf(r1), { total: 45, copied: 45, skipped: 0, exists: 0 }) //首個行程之快取已備(②), 此為新套件根, 故放置45檔而未下載
+        assert.strict.deepStrictEqual(placedOf(r1), { total: nMembers, copied: nMembers, skipped: 0, exists: 0 }) //首個行程之快取已備(②), 此為新套件根, 故放置全組而未下載
         assert.strict.equal(typesOf(r1).includes('download'), false)
-        assert.strict.deepStrictEqual(placedOf(r2), { total: 45, copied: 0, skipped: 45, exists: 0 })
+        assert.strict.deepStrictEqual(placedOf(r2), { total: nMembers, copied: 0, skipped: nMembers, exists: 0 })
         assert.strict.equal(fs.existsSync(log), false) //未發出任何網路請求(守門記錄為空)
         let a = checkPng(r1, 'r1')
         let b = checkPng(r2, 'r2')
@@ -198,7 +200,7 @@ describe(`WCanvas (real prebuilt files)`, function() {
         assert.strict.equal(mb[0].cachePath, cacheGroup) //應放之快取路徑(組資料夾)
         assert.strict.equal(mb[0].mirrorPath, null) //未設鏡像
         assert.strict.equal(mb[0].bundle.id, bundleId)
-        assert.strict.equal(mb[0].bundle.files.length, 45) //全組45檔(須整組備妥)
+        assert.strict.equal(mb[0].bundle.files.length, nMembers) //全組(須整組備妥)
         //缺之檔名與sha256、大小、應放位置: 逐成員與清單一致, 全部缺
         assert.strict.deepStrictEqual(
             [...mb[0].bundle.files].sort(byPath).map((f) => [f.path, f.sha256, f.size, f.missing, f.cachePath]),
@@ -271,14 +273,14 @@ describe(`WCanvas (real prebuilt files)`, function() {
                 assert.strict.equal(r.code, 0, r.out.slice(-800))
                 assert.strict.equal(r.result.ok, true, `round ${round}: ${r.out.slice(-1500)}`)
                 let p = placedOf(r)
-                assert.strict.equal(p.total, 45)
-                assert.strict.equal(p.copied + p.skipped + p.exists, 45)
+                assert.strict.equal(p.total, nMembers)
+                assert.strict.equal(p.copied + p.skipped + p.exists, nMembers)
                 checkPng(r, `race ${round}`)
                 pids.add(r.result.pid)
             }
             assert.strict.equal(pids.size, 3) //確為不同行程
             //每檔至少由一個行程放置
-            assert.strict.equal(rs.reduce((a, r) => a + placedOf(r).copied + placedOf(r).exists, 0) >= 45, true)
+            assert.strict.equal(rs.reduce((a, r) => a + placedOf(r).copied + placedOf(r).exists, 0) >= nMembers, true)
             checkFolder(pkg.fdCanvas, `race ${round} build/Release`)
             checkFolder(path.join(cache, 'w-canvas', bundleId), `race ${round} cache`)
             assert.strict.deepStrictEqual(fs.readdirSync(path.join(cache, 'w-canvas')), [bundleId]) //無遺留之暫存夾
@@ -331,7 +333,7 @@ describe(`WCanvas (real prebuilt files)`, function() {
         assert.strict.equal(r2.result.ok, true, r2.out.slice(-1500))
         let places = r2.result.events.filter((e) => e.type === 'canvas-place')
         assert.strict.deepStrictEqual(places.filter((e) => e.result === 'copy').map((e) => path.posix.basename(e.path)).sort(), ['canvas.node', 'libfreetype-6.dll', 'libwebp-7.dll'])
-        assert.strict.equal(places.filter((e) => e.result === 'skip').length, 42)
+        assert.strict.equal(places.filter((e) => e.result === 'skip').length, nMembers - 3) //其餘(全組減被補正之3檔)皆已相符而略過
         checkFolder(pkg.fdCanvas, 'repaired')
         checkPng(r2, 'repaired')
     })
@@ -378,7 +380,7 @@ describe(`WCanvas (real prebuilt files)`, function() {
         assert.strict.equal(rh.code, 0, rh.out.slice(-800))
         assert.strict.equal(rh.result.ok, true)
         let r = await placeBins(files, pkg.fdCanvas, { attempts: 2, delayMs: 1 })
-        assert.strict.deepStrictEqual(r, { total: 45, copied: 1, skipped: 44, exists: 0 })
+        assert.strict.deepStrictEqual(r, { total: nMembers, copied: 1, skipped: nMembers - 1, exists: 0 })
         assert.strict.equal(fs.readFileSync(fpNode, 'utf8'), 'new-version-of-canvas.node')
     })
 
@@ -420,7 +422,7 @@ describe(`WCanvas (real prebuilt files)`, function() {
         fs.rmSync(path.join(pkg.fdPkg, 'src'), { recursive: true, force: true }) //裝在專案內者只有dist
         let r = await run(pkg, { cache: newDir('cacheUmd'), mirror: seedRoot, offline: true, cfg: { mod: fpDist, cjs: true } })
         assert.strict.equal(r.result.ok, true, r.out.slice(-1500))
-        assert.strict.deepStrictEqual(placedOf(r), { total: 45, copied: 45, skipped: 0, exists: 0 })
+        assert.strict.deepStrictEqual(placedOf(r), { total: nMembers, copied: nMembers, skipped: 0, exists: 0 })
         checkFolder(pkg.fdCanvas, 'umd build/Release')
         checkPng(r, 'umd')
     })
