@@ -142,6 +142,12 @@ fs.writeFileSync('./demo.png', canvas.toBuffer('image/png'))
 
 ## Breaking changes
 
+晚於 1.0.68(須 wsemi 1.9.128 以上):
+
+- `E_COPY`、`E_BIN_LOCKED`、`E_CANVAS_LOAD` 之訊息與 `cause` 之錯誤碼,其允許集合隨 wsemi 之 `getDiagBriefErr` 擴大:Node 之全部系統錯誤名(新增 `UNKNOWN`、`EOF`、`ENXIO`、`EOVERFLOW` 等)自此顯示於括號內,`cause` 帶該 `code`;原為 `error` 與不帶 `code`。比對訊息全文者改看 `err.code` 與 `err.cause.code`。
+
+以下為更早之版本:
+
 本版不保留舊版相容:
 
 - `opt.cacheDir: ''`(`WCanvas(opt)` 與 `WCanvas.ensureBins(opt)`)改為拒收:原為預設位置,現 reject `E_ARG`(訊息 `fsEnsureBins: invalid opt.cacheDir: must be a non-empty string`,於入口拒收,不連網、不建快取夾、不改走 `W_BIN_CACHE` 或預設位置)。非字串、含 NUL 字元之 `cacheDir` 原視為未給,現亦 reject `E_ARG`。要用預設位置請不給 `cacheDir`(或給 `undefined`、`null`)。此為 wsemi 1.9.93 起之 `fsEnsureBins` 行為,本套件原樣轉傳。

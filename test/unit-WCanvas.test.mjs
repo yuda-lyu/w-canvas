@@ -1755,10 +1755,10 @@ describe(`WCanvas (fake bundle)`, function() {
         })
 
         //E_COPY之碼(經wsemi之getDiagBriefErr之允許集合, 單一來源同fsEnsureBins): 檔案系統類之常見碼入訊息與cause; 集合外者(原為英數底線即放行)訊息為error、cause不帶碼
-        //逐碼盤點見修正報告: 本套件放置步驟會遇之fs碼(ENOENT、EPERM、EBUSY、EACCES、EEXIST、EIO、ENOSPC、EMFILE、EROFS、EISDIR、ENOTDIR、ENAMETOOLONG、EXDEV等)皆在集合內; 集合外者為UNKNOWN、EOF、ENXIO、EOVERFLOW、ESTALE、ENETRESET、EDQUOT與本套件自己之E_*(後者不會經此路徑)
+        //逐碼盤點見修正報告: 本套件放置步驟會遇之fs碼(ENOENT、EPERM、EBUSY、EACCES、EEXIST、EIO、ENOSPC、EMFILE、EROFS、EISDIR、ENOTDIR、ENAMETOOLONG、EXDEV等)皆在集合內; wsemi 1.9.128起集合含Node之全部系統錯誤名(UNKNOWN、EOF、ENXIO、EOVERFLOW)與wsemi自己之固定代碼(如E_ARG); 集合外者為ESTALE、ENETRESET、EDQUOT與本套件自己之E_*(後者不會經此路徑)
         it(`should word the E_COPY message and the cause with the code for the file-system codes of the allowed set, and with error and no code for a code outside it`, async function() {
-            let inSet = ['ENOENT', 'EPERM', 'EBUSY', 'EACCES', 'EEXIST', 'EIO', 'ENOSPC', 'EMFILE', 'ENFILE', 'EROFS', 'EISDIR', 'ENOTDIR', 'ENAMETOOLONG', 'EXDEV', 'ELOOP', 'ENOTEMPTY', 'ETXTBSY', 'EINVAL', 'ENOMEM']
-            let outSet = ['UNKNOWN', 'EOF', 'ENXIO', 'EOVERFLOW', 'ESTALE', 'ENETRESET', 'EDQUOT', 'E_COPY', 'E_BIN_LOCKED', 'E_ARG', 'EWEIRD']
+            let inSet = ['ENOENT', 'EPERM', 'EBUSY', 'EACCES', 'EEXIST', 'EIO', 'ENOSPC', 'EMFILE', 'ENFILE', 'EROFS', 'EISDIR', 'ENOTDIR', 'ENAMETOOLONG', 'EXDEV', 'ELOOP', 'ENOTEMPTY', 'ETXTBSY', 'EINVAL', 'ENOMEM', 'UNKNOWN', 'EOF', 'ENXIO', 'EOVERFLOW', 'E_ARG']
+            let outSet = ['ESTALE', 'ENETRESET', 'EDQUOT', 'E_COPY', 'E_BIN_LOCKED', 'EWEIRD']
             for (let c of [...inSet, ...outSet]) {
                 let m = mk(`copyCode-${c}`)
                 let copyOrig = fs.promises.copyFile
@@ -1829,6 +1829,9 @@ describe(`WCanvas (fake bundle)`, function() {
                 throw err
             }
             globalThis.setTimeout = (fun, ms, ...rest) => {
+                if (/_fsStreamDone\.mjs/.test(new Error().stack)) { //wsemi計算雜湊時等候檔案關閉之上限計時器, 非重試之等待: 照原毫秒執行而不記錄
+                    return timeoutOrig(fun, ms, ...rest)
+                }
                 sleeps.push(ms)
                 return timeoutOrig(fun, 0, ...rest)
             }

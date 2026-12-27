@@ -43,15 +43,9 @@ let idOf = (st, sha256) => {
 }
 
 
-//hashOf, 檔案之SHA-256(經wsemi之fsGetFileHash); 其reject為固定詞彙字串'operation failed (code EIO)'(不含路徑), 改丟帶code之Error(沿用錯誤碼判斷是否為占用類)
-let hashOf = async (fp) => {
-    try {
-        return await fsGetFileHash(fp, { type: 'sha256' })
-    }
-    catch (msg) {
-        let m = /\(code ([A-Za-z0-9_]+)\)/.exec(String(msg))
-        throw Object.assign(new Error(String(msg)), m === null ? {} : { code: m[1] })
-    }
+//hashOf, 檔案之SHA-256(經wsemi之fsGetFileHash); 其reject為帶code之Error(訊息為固定詞彙, 不含路徑), 呼叫端依code判斷是否為占用類
+let hashOf = (fp) => {
+    return fsGetFileHash(fp, { type: 'sha256' })
 }
 
 

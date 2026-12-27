@@ -29,7 +29,7 @@
 
 - **getOptReader 之警告去重表是 wsemi 行程內共用**(上限 256,鍵為 tag+key):同一 mocha 檔內多案對同一鍵警告時,後案收不到;凡斷言警告之案先 `getOptReader.resetWarned()`(`test/unit-WCanvas.test.mjs` 之 `reading by getOptReader` 於 `beforeEach` 重設).警告斷言須用固定詞彙全文,並斷言不含傳入之值.
 - **getOptReader 之 `rd.funLog` 只在 `debug === true` 且為函數時有值**:funLog 給了而非函數時 getOptReader 不警告,須自行 `rd.warn('funLog', 'a function', 'console.warn')`(出口因 funLog 非函數而落到 console.warn).轉傳型非回呼鍵以 `rd.status(k)`(`absent`/`given`/`unreadable`)+`rd.read(k)` 取原值,`unreadable` 自丟 `E_ARG`;回呼型以 `rd(k, null, isfun, 'a function', '(not set)')`.
-- **fsGetFileHash 之 reject 是字串**(`operation failed (code EIO)`,不含路徑),依 `err.code` 判斷占用類之處須自字串取碼並丟帶 `code` 之 Error(`placeBins.mjs` 之 `hashOf`);測試以替換 `fs.createReadStream`(僅對 `.tmp` 路徑回傳會 destroy 之 Readable)模擬讀取失敗,wsemi 與本套件共用同一 `fs` 物件故可行.
+- **fsGetFileHash 之 reject 是字串**(wsemi 1.9.128 起改為帶 `code` 之 Error,不必再取碼;以下為之前之作法)(`operation failed (code EIO)`,不含路徑),依 `err.code` 判斷占用類之處須自字串取碼並丟帶 `code` 之 Error(`placeBins.mjs` 之 `hashOf`);測試以替換 `fs.createReadStream`(僅對 `.tmp` 路徑回傳會 destroy 之 Readable)模擬讀取失敗,wsemi 與本套件共用同一 `fs` 物件故可行.
 - **genErr 之 `code` 最後設定、`cause` 為自有不可列舉**:`Object.keys(err)` 之順序與內容變動(舊版 `code` 在前、`cause` 可列舉);錯誤形狀之測試以 `Object.getOwnPropertyDescriptor`/`propertyIsEnumerable` 斷言,不以 `deepStrictEqual(err, …)`.
 - **以記錄計時器取代 `sleep` 斷言重試**:測試把 `globalThis.setTimeout` 暫換為只記錄毫秒數且改為 0 毫秒觸發,即可斷言 `delayMs`×n 之序列([100,200,300,400])而不真等;`delay` 經全域 `setTimeout`(wsemi 之 `pmRetry` 內部亦經 `delay`).持續回 EBUSY 之更名以暫換 `fs.promises.rename` 達成(不碰載入中之 canvas).
 - **修前紅之鏡像根**:於 `./tmp/<案名>/mirror-old/` 放改前之 `src/`(自動複本)+現行 `test/`(含 `tools/`)+`bin/manifest.json`+`package.json`,以該夾為工作目錄跑 mocha(測試以 `process.cwd()` 找 repo、以 `../src` 找被測物);裸名匯入經向上解析落到本 repo 之 `node_modules`,不建目錄連結.
