@@ -109,7 +109,7 @@ fs.writeFileSync('./demo.png', canvas.toBuffer('image/png'))
 | canvas(`canvas.node` 與 45 個 dll) | node-canvas 之原生核心(Cairo、Pango、librsvg 等) | `https://github.com/Automattic/node-canvas/releases/download/v3.2.5/canvas-v3.2.5-napi-v7-win32-x64.tar.gz`(官方版本標籤之資產,14,931,867 位元組) |
 
 - 為何要下載:npm 12 預設不執行 `canvas` 之安裝腳本(`prebuild-install -r napi || node-gyp rebuild`),`npm i` 時會警告被擋下(預期如此,與本套件無關,不必也不應為此設定 `allowScripts`),`build/Release/canvas.node` 因而不存在。本套件改在首次使用時依 `bin/manifest.json`(釘選版本標籤網址,逐檔記有 SHA-256 與大小)取得官方預建檔並校驗,安裝時不下載。npm 11 以前之安裝仍會執行 `canvas` 自己之安裝腳本,其所得 `build/Release` 內之檔與清單相符者略過、不符者(如自行編譯所得)會被官方預建檔取代。
-- 首次呼叫 `WCanvas()`(或預先呼叫 `WCanvas.ensureBins()`)時:下載官方預建檔(約 15 MB)→ 解出 46 個檔並逐檔以 SHA-256 與大小校驗 → 整組存於快取 `<套件根>/bin-cache/<組識別>/build/Release/`;`WCanvas()` 再把這 46 個檔複製到 `canvas` 套件(以 `require.resolve('canvas/package.json')` 所在)之 `build/Release`:已存在且雜湊相符者略過,否則先寫入同資料夾之暫存檔、驗證後再更名覆蓋(不會讀到半檔,多個行程同時首次呼叫皆可成功),最後載入 `canvas`。之後自快取取得(亦校驗),`build/Release` 內之檔被竄改或缺漏時下次呼叫即補正。
+- 首次呼叫 `WCanvas()`(或預先呼叫 `WCanvas.ensureBins()`)時:下載官方預建檔(約 15 MB)→ 解出 46 個檔並逐檔以 SHA-256 與大小校驗 → 整組存於快取 `<套件根>/bin-cache/<組識別>/build/Release/`;`WCanvas()` 再把這 46 個檔複製到 `canvas` 套件(以 `require.resolve('canvas/package.json')` 所在)之 `build/Release`:已存在且雜湊相符者略過,否則先寫入同資料夾之暫存檔、驗證後再更名覆蓋,就位後再核對一次(不會讀到半檔,多個行程同時首次呼叫皆可成功),最後載入 `canvas`。之後自快取取得(亦校驗),`build/Release` 內之檔被竄改或缺漏時下次呼叫即補正。
 - 環境變數:
   - `W_BIN_CACHE=<資料夾>`:快取改放 `<資料夾>/w-canvas/`(套件所在之 `node_modules` 唯讀時使用,多套件可共用同一資料夾)。注意複製目標 `canvas` 套件之 `build/Release` 仍須可寫(首次呼叫時);唯讀部署請於建置映像時先呼叫一次。
   - `W_BIN_MIRROR=<資料夾或 http(s) 網址>`:內網鏡像,先找鏡像再連 GitHub;結構為 `<鏡像>/w-canvas/<組識別>/build/Release/<檔>`(或壓縮檔 `<鏡像>/w-canvas/<sha256>/canvas-v3.2.5-napi-v7-win32-x64.tar.gz`)。鏡像之檔同樣以清單校驗,不符即不用。
@@ -133,14 +133,29 @@ fs.writeFileSync('./demo.png', canvas.toBuffer('image/png'))
       }
   }
   ```
-- 支援平台:本版只支援 `win32-x64`。其他平台若 `canvas` 自身之 `build/Release/canvas.node` 已存在(例如自行編譯),`WCanvas()` 直接載入它(不下載、不放置);否則 reject `E_PLATFORM`。
+- 支援平台:本版只支援 `win32-x64`,須為 Windows 10 1803 或 Windows Server 2019 以上(下載後以系統內建之 `tar.exe` 解壓)。其他平台若 `canvas` 自身之 `build/Release/canvas.node` 已存在(例如自行編譯),`WCanvas()` 直接載入它(不下載、不放置);否則 reject `E_PLATFORM`。
 - 版本綁定:預建檔須與 `canvas` 之 JavaScript 同版,本套件之 `dependencies` 釘選 `canvas` 之確切版本(目前 `3.2.5`),升版時 `canvas`、`bin/manifest.json` 一起改。已安裝之 `canvas` 版本與清單不同(例如專案以 `overrides` 強制其他版本)時 reject `E_VERSION`。
 - Windows 換版注意:`canvas.node` 與其 dll 被行程載入後無法覆蓋。本套件換版(清單內容不同)後,須先結束所有已載入舊版 `canvas` 之行程(node 服務、pm2、排程等)再呼叫,否則 reject `E_BIN_LOCKED`,訊息寫明被占用之檔(組內相對路徑)與處置,目標檔之絕對路徑在 `err.target`;已載入之行程不受影響。
-- 錯誤皆為帶 `code` 之 Error:`E_PLATFORM`、`E_CANVAS_MISSING`(找不到 `canvas` 套件)、`E_VERSION`、`E_BIN_LOCKED`、`E_COPY`(無法寫入 `canvas` 套件資料夾)、`E_CANVAS_LOAD`(放置後載入 `canvas` 失敗),以及取得預建檔時之 `E_OFFLINE_MISSING`、`E_HASH_MISMATCH`、`E_SIZE_MISMATCH`、`E_EXTRACT`、`E_MANIFEST`、`E_ARG`、`E_NETWORK`、`E_HTTP`、`E_TIMEOUT` 等。
-- `opt`(`WCanvas(opt)` 與 `WCanvas.ensureBins(opt)`):`undefined`、`null` 視為未給;給了須為一般物件,字串、數字、陣列、函數、類別實例、`Map` 等非一般物件或不可讀者 reject `E_ARG`(訊息 `invalid opt: must be a readable object`),先於任何下載。
-- 其他選項(皆為 `WCanvas(opt)`):`cacheDir`、`mirror`、`offline`、`fetch`、`onProgress`、`onTrace`、`maxAttempts`、`retryDelayMs`、`stallMs`、`totalMs`(轉給 wsemi 之 `fsEnsureBins`,其中 `fetch` 給了而非函數亦 reject `E_ARG`;`cacheDir` 未給〔`undefined`、`null`〕時走環境變數 `W_BIN_CACHE`,再無則預設位置〔套件根之 `bin-cache/`〕,給了即原樣轉傳,`''`、非字串、含 NUL 字元等無效值 reject `E_ARG`,`WCanvas()` 與 `WCanvas.ensureBins()` 相同),`debug`、`funLog`(非預期之 `opt` 值改用預設,`debug: true` 時警告,`funLog` 以 `(msg, { fn, reason, key })` 呼叫),詳見 [docs](https://yuda-lyu.github.io/w-canvas/global.html)。
+- 路徑長度:放置與載入不受 260 字元之限制。快取資料夾之絕對路徑請在 210 字元以內:過長時系統無法以其下之資料夾作為解壓程式之工作目錄,首次取得會失敗(可能以未處理之例外結束行程)。本套件不處理作業系統之長路徑設定,請以 `W_BIN_CACHE` 或 `cacheDir` 改用較短之位置。
+- 放置失敗時刪除本次之暫存檔(`<檔名>.<行程編號>-<亂數>.tmp`);刪不掉者不改變所回報之錯誤,`onTrace` 另收到 `canvas-temp-kept`。行程中途被結束所留下之暫存檔,於下次呼叫時清除(只清所屬行程已不存在者)。
+- 錯誤皆為帶 `code` 之 Error:`E_PLATFORM`、`E_CANVAS_MISSING`(找不到 `canvas` 套件)、`E_VERSION`、`E_BIN_LOCKED`(目標檔被占用或唯讀而無法覆蓋)、`E_COPY`(因其他原因無法放置:資料夾建不出來、快取之來源檔讀不到、寫入或讀回失敗;原因在訊息,系統之錯誤碼在 `err.cause.code`,來源檔讀不到時其路徑在 `err.source`)、`E_HASH_MISMATCH`(放置之檔與清單不符)、`E_CANVAS_LOAD`(放置後載入 `canvas` 失敗),以及取得預建檔時之 `E_OFFLINE_MISSING`、`E_HASH_MISMATCH`、`E_SIZE_MISMATCH`、`E_EXTRACT`、`E_MANIFEST`、`E_ARG`、`E_NETWORK`、`E_HTTP`、`E_TIMEOUT` 等。
+- `opt`(`WCanvas(opt)` 與 `WCanvas.ensureBins(opt)`):`undefined`、`null` 視為未給;給了須為一般物件,字串、數字、陣列(含原型被改者)、函數、類別實例、`Map` 等非一般物件或不可讀者 reject `E_ARG`(訊息 `invalid opt: must be a readable object`),先於任何下載。
+- 其他選項(皆為 `WCanvas(opt)`):`cacheDir`、`mirror`、`offline`、`fetch`、`onProgress`、`onTrace`、`maxAttempts`、`retryDelayMs`、`stallMs`、`totalMs`(轉給 wsemi 之 `fsEnsureBins`,其中 `fetch` 給了而非函數亦 reject `E_ARG`;`cacheDir` 未給〔`undefined`、`null`〕時走環境變數 `W_BIN_CACHE`,再無則預設位置〔套件根之 `bin-cache/`〕,`''`、純空白、非字串、含 NUL 字元等無效值 reject `E_ARG`,`WCanvas()` 與 `WCanvas.ensureBins()` 相同;`cacheDir`、`mirror`、`offline`、`fetch` 之檢查先於平台判定與尋找 `canvas` 套件),`debug`、`funLog`(非預期之 `platform`、`arch`、`onProgress`、`onTrace`、`stallMs`、`totalMs` 改用預設,`debug: true` 時警告,`funLog` 以 `(msg, { fn, reason, key })` 呼叫),詳見 [docs](https://yuda-lyu.github.io/w-canvas/global.html)。
+- `WCanvas.ensureBins(opt)` 另收 `env`(環境變數之來源物件,用以取代 `process.env` 之 `W_BIN_CACHE`、`W_BIN_MIRROR`、`W_BIN_OFFLINE`;`null`、字串、數字等非物件者 reject `E_ARG`)。
+- 同一行程內同時多次呼叫 `WCanvas()` 時,對同一 `canvas` 套件只放置一次,其餘呼叫等候並得同一結果(`onTrace` 收到 `canvas-place-join`)。該次失敗而等候者之快取資料夾與其不同時,等候者以自己之快取資料夾再試一次。
 
 ## Breaking changes
+
+晚於 1.0.70:
+
+- `WCanvas(opt)` 之 `cacheDir`、`mirror`、`offline`、`fetch` 給了而無效時,於平台判定與尋找 `canvas` 套件之前即 reject `E_ARG`,與 `WCanvas.ensureBins(opt)` 相同,不送出任何事件。原在不支援之平台得 `E_PLATFORM`,找不到 `canvas` 套件時得 `E_CANVAS_MISSING`。有效值之結果不變。
+- `opt.cacheDir` 為純空白(空格、tab、全形空白等)時,各平台一律 reject `E_ARG`(訊息 `fsEnsureBins: invalid opt.cacheDir: must be a non-empty string`)。原只有 Windows 拒收部分空白,其餘會被當成資料夾名稱。
+- 原型被改為 `null` 或 `Object.prototype` 之陣列,`WCanvas(opt)` 自此與 `WCanvas.ensureBins(opt)` 同為 reject `E_ARG`,不再當成一般物件。
+- 放置步驟之錯誤碼依失敗之步驟決定:只有目標檔被占用或唯讀而無法覆蓋時為 `E_BIN_LOCKED`;資料夾建不出來、快取之來源檔讀不到、寫入或讀回失敗,以及目標位置為資料夾,皆為 `E_COPY`(原在目標檔已存在且錯誤碼為 `EPERM`、`EBUSY`、`EACCES` 時一律為 `E_BIN_LOCKED`)。`E_COPY` 之訊息於錯誤碼之後寫明該步驟之原因與處置;快取之來源檔讀不到時另附 `err.source`。
+- 檔案就位後再核對一次大小與 SHA-256,不符時 reject `E_HASH_MISMATCH`(附 `target`、`expected`、`actual`,無 `source`)。原不核對而視為已放妥,同一行程其後之呼叫亦不再檢查該檔。
+- 載入 `canvas` 時不論丟出何值,皆 reject `E_CANVAS_LOAD`。原在給了 `onTrace` 且該值之 `code` 讀取即拋錯時,丟出的是讀取時之錯誤。
+- `debug: true` 時,`stallMs`、`totalMs` 無效亦輸出警告(原不警告)。
+- `onTrace` 新增兩種事件:`canvas-place-join`(加入同一行程內進行中之放置)、`canvas-temp-kept`(放置失敗而暫存檔刪不掉,只含 `code`)。
 
 晚於 1.0.68(須 wsemi 1.9.128 以上):
 
