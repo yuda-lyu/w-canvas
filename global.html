@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#WCanvas">WCanvas</a></li><li><a href="global.html#checkOpt">checkOpt</a></li><li><a href="global.html#ensureBins">ensureBins</a></li><li><a href="global.html#placeBins">placeBins</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#WCanvas">WCanvas</a></li><li><a href="global.html#checkOpt">checkOpt</a></li><li><a href="global.html#ensureBins">ensureBins</a></li><li><a href="global.html#placeBins">placeBins</a></li><li><a href="global.html#readCacheDir">readCacheDir</a></li></ul>
     
 </nav>
 
@@ -143,18 +143,20 @@
     <dd class="tag-description"><ul class="dummy"><li><p>取得可用之node-canvas(官方npm套件canvas)，回傳其匯出(createCanvas、loadImage、registerFont等canvas之全部匯出，原樣)</p>
 <p>npm 12預設不執行canvas之安裝腳本(prebuild-install)，故安裝後canvas缺少build/Release/canvas.node而無法載入。
 本函數於首次調用時，經ensureBins依bin/manifest.json自官方GitHub版本標籤(Automattic/node-canvas)下載預建檔(tar.gz)，以SHA-256與大小逐檔校驗(canvas.node與其相依之dll，檔數依清單)後存於快取，
-再把這組檔案複製到canvas套件之build/Release(已存在且雜湊相符者略過，否則寫入同資料夾之暫存檔並驗證後以更名覆蓋，不讀到半檔，多個行程同時首次調用皆可成功)，最後動態載入canvas並回傳其匯出。
+再把這組檔案複製到canvas套件之build/Release(已存在且雜湊相符者略過，否則寫入同資料夾之暫存檔並驗證後以更名覆蓋，不讀到半檔，就位後對目標再核對一次，多個行程同時首次調用皆可成功)，最後動態載入canvas並回傳其匯出。
 之後自快取取得(亦校驗)，安裝時不下載。預建檔須與canvas之JS同版，故本套件釘選canvas確切版本，已安裝之canvas版本與清單所載不同時reject E_VERSION。</p>
 <p>本版只支援win32-x64。其他平台若canvas自身之build/Release/canvas.node已存在(例如使用端自行編譯)則直接載入，否則reject E_PLATFORM。</p>
 <p>離線與內網之用法(環境變數W_BIN_CACHE、W_BIN_MIRROR、W_BIN_OFFLINE)見README〈外部執行檔〉，部署前可預先調用WCanvas.ensureBins()取得。
-Windows下目標檔若被其他行程載入(例如換版時舊版canvas.node仍在執行中)無法覆蓋，reject E_BIN_LOCKED，須先結束載入舊版之行程。</p>
+同一行程內同時多次調用時，對同一canvas套件之放置共用同一次進行(加入者之onTrace收到canvas-place-join)，結果相同；該次失敗而加入者之快取資料夾與其不同時，加入者以自己之快取資料夾再試一次。
+Windows下目標檔若被其他行程載入(例如換版時舊版canvas.node仍在執行中)無法覆蓋，reject E_BIN_LOCKED，須先結束載入舊版之行程。
+放置失敗時刪除本次之暫存檔，刪不掉者不改變所回報之錯誤(onTrace另收到canvas-temp-kept)，下次調用時再清除。</p>
 <p>canvas: Automattic/node-canvas(官方預建檔取自其GitHub版本標籤之資產)</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WCanvas.mjs.html">WCanvas.mjs</a>, <a href="WCanvas.mjs.html#line195">line 195</a>
+        <a href="WCanvas.mjs.html">WCanvas.mjs</a>, <a href="WCanvas.mjs.html#line264">line 264</a>
     </li></ul></dd>
     
 
@@ -303,7 +305,7 @@ test()
                 </td>
             
 
-            <td class="description last"><p>輸入設定物件，undefined或null視為未給；給了須為一般物件(原型為Object.prototype或null)，非一般物件(字串、數字、陣列、函數、類別實例、Map等)或不可讀(已撤銷之Proxy等)時reject帶code為E_ARG之Error(invalid opt: must be a readable object，step為argument)，先於任何讀取、下載與通知；一般物件只讀其自有屬性且每鍵只讀一次，本函數自用之鍵(platform、arch、debug、funLog)與回呼型之鍵(onProgress、onTrace)給了而非預期之型別(含讀取拋錯)視為未給並採用預設，轉傳給wsemi之fsEnsureBins之其餘鍵(cacheDir、mirror、offline、fetch、maxAttempts、retryDelayMs、stallMs、totalMs)原樣轉傳由其檢測(cacheDir、mirror、offline、fetch無效即E_ARG，不靜默改用預設；maxAttempts、retryDelayMs、stallMs、totalMs無效則採用wsemi之預設)，讀取拋錯時亦reject E_ARG，預設{}</p>
+            <td class="description last"><p>輸入設定物件，undefined或null視為未給；給了須為一般物件(原型為Object.prototype或null)，非一般物件(字串、數字、陣列[含原型被改者]、函數、類別實例、Map等)或不可讀(已撤銷之Proxy等)時reject帶code為E_ARG之Error(invalid opt: must be a readable object，step為argument)，先於任何讀取、下載與通知；一般物件只讀其自有屬性且每鍵只讀一次，本函數自用之鍵(platform、arch、debug、funLog)與回呼型之鍵(onProgress、onTrace)給了而非預期之型別(含讀取拋錯)視為未給並採用預設，轉傳給wsemi之fsEnsureBins之其餘鍵(cacheDir、mirror、offline、fetch、maxAttempts、retryDelayMs、stallMs、totalMs)原樣轉傳由其檢測(cacheDir、mirror、offline、fetch無效即E_ARG，不靜默改用預設，且先於平台判定與尋找canvas套件，不送出任何事件；maxAttempts、retryDelayMs、stallMs、totalMs無效則採用wsemi之預設)，讀取拋錯時亦reject E_ARG，預設{}</p>
                 <h6>Properties</h6>
                 
 
@@ -366,7 +368,7 @@ test()
                 </td>
             
 
-            <td class="description last"><p>輸入是否輸出警告，為true時，非預期之opt鍵改用預設會輸出警告(固定詞彙，不含傳入之值，同一鍵每個行程只輸出一次)，須恰為true才生效，預設false</p></td>
+            <td class="description last"><p>輸入是否輸出警告，為true時，非預期之platform、arch、funLog、onProgress、onTrace與stallMs、totalMs改用預設會輸出警告(固定詞彙，不含傳入之值，同一鍵每個行程只輸出一次)，並轉傳給wsemi之fsEnsureBins，須恰為true才生效，預設false</p></td>
         </tr>
 
     
@@ -406,7 +408,7 @@ test()
                 </td>
             
 
-            <td class="description last"><p>輸入警告輸出函數，格式為(msg, { fn, reason, key })=&gt;{}，opt.debug為true時有給則交此函數(其拋錯與回傳之rejection皆忽略)，未給或非函數則用console.warn，預設null</p></td>
+            <td class="description last"><p>輸入警告輸出函數，格式為(msg, { fn, reason, key })=&gt;{}，opt.debug為true時有給則交此函數(其拋錯與回傳之rejection皆忽略)，並一併轉傳給wsemi之fsEnsureBins，未給或非函數則用console.warn，預設null</p></td>
         </tr>
 
     
@@ -524,7 +526,7 @@ test()
                 </td>
             
 
-            <td class="description last"><p>輸入快取資料夾(其下為&lt;組識別&gt;/build/Release/...)，給了即優先於環境變數W_BIN_CACHE，未給(undefined、null)為預設位置(環境變數W_BIN_CACHE，再無則套件根之bin-cache/)，給了即原樣轉傳給wsemi之fsEnsureBins檢測：''、非字串、含NUL字元等無效值由其拒收(E_ARG)，不改走環境變數或預設位置</p></td>
+            <td class="description last"><p>輸入快取資料夾(其下為&lt;組識別&gt;/build/Release/...)，給了即優先於環境變數W_BIN_CACHE，未給(undefined、null)為預設位置(環境變數W_BIN_CACHE，再無則套件根之bin-cache/)，給了即原樣轉傳給wsemi之fsEnsureBins檢測：''、純空白(各平台一律)、非字串、含NUL字元等無效值皆拒收(E_ARG)，不改走環境變數或預設位置</p></td>
         </tr>
 
     
@@ -718,7 +720,7 @@ test()
                 </td>
             
 
-            <td class="description last"><p>輸入觀察回調函數，格式為(e)=&gt;{}，e為凍結之事件物件{ type, ... }，於事件發生當下同步呼叫，拋錯皆忽略，供測試以事件同步與診斷；除wsemi之fsEnsureBins之事件(manifest、cache、download、extract、publish、ready等)外，另有本函數之事件：canvas-platform(含platform、arch、supported)、canvas-place(每個檔案放置後，含path與result為skip[已相符]、copy[本次寫入]、exists[寫入時他行程已放妥])、canvas-placed(整組放置後，含total、copied、skipped、exists)、canvas-load(載入canvas後，含ok與code)，預設null</p></td>
+            <td class="description last"><p>輸入觀察回調函數，格式為(e)=&gt;{}，e為凍結之事件物件{ type, ... }，於事件發生當下同步呼叫，拋錯皆忽略，供測試以事件同步與診斷；除wsemi之fsEnsureBins之事件(manifest、cache、download、extract、publish、ready等)外，另有本函數之事件：canvas-platform(含platform、arch、supported)、canvas-place-join(加入同一行程內進行中之放置，無其他欄位)、canvas-place(每個檔案放置後，含path與result為skip[已相符]、copy[本次寫入]、exists[寫入時他行程已放妥])、canvas-temp-kept(放置失敗而暫存檔刪不掉，只含code)、canvas-placed(整組放置後，含total、copied、skipped、exists)、canvas-load(載入canvas後，含ok與code)，預設null</p></td>
         </tr>
 
     
@@ -911,7 +913,7 @@ test()
 
         
 <div class="param-desc">
-    <p>回傳Promise，resolve回傳canvas之匯出(createCanvas、loadImage、registerFont等)，reject回傳帶code之Error：E_ARG(opt非一般物件或不可讀，或轉傳之鍵無效)、E_PLATFORM(不支援之平台且無自行編譯之canvas.node)、E_CANVAS_MISSING(找不到canvas套件)、E_VERSION(canvas版本與預建檔不同；附installed、expected與dir)、E_BIN_LOCKED(目標檔被其他行程載入而無法覆蓋；附step、file、target、expected{ sha256, size }與cause)、E_COPY(無法寫入canvas套件資料夾；附step、file、target與cause)、E_HASH_MISMATCH(複製後之檔與清單不符；附step、file、source、expected{ sha256, size }與actual{ sha256, size })、E_CANVAS_LOAD(放置後載入canvas失敗；附dir、detail[載入失敗之原因，原生message]與cause)，以及取得預建檔時wsemi之fsEnsureBins之E_OFFLINE_MISSING、E_HASH_MISMATCH、E_SIZE_MISMATCH、E_EXTRACT、E_MANIFEST、E_ARG、E_NETWORK、E_HTTP、E_TIMEOUT等；自建錯誤之訊息只含錯誤碼、組內相對路徑、版本號、平台與處置建議，路徑、sha256與原生錯誤之message改由上列結構欄位提供，cause為不含路徑之固定詞彙(operation failed，有合格code者附code)</p>
+    <p>回傳Promise，resolve回傳canvas之匯出(createCanvas、loadImage、registerFont等)，reject回傳帶code之Error：E_ARG(opt非一般物件或不可讀，或轉傳之鍵無效)、E_PLATFORM(不支援之平台且無自行編譯之canvas.node)、E_CANVAS_MISSING(找不到canvas套件)、E_VERSION(canvas版本與預建檔不同；附installed、expected與dir)、E_BIN_LOCKED(目標檔被其他行程載入或唯讀而無法覆蓋；附step、file、target、expected{ sha256, size }與cause)、E_COPY(因其他原因無法放置：資料夾建不出來、快取之來源檔讀不到、寫入或讀回失敗，原因在訊息，其錯誤碼在cause.code；附step、file、target與cause，來源檔讀不到時另附source)、E_HASH_MISMATCH(複製後之檔與清單不符；附step、file、expected{ sha256, size }、actual{ sha256, size }，以及source[就位前之核對]或target[就位後之核對])、E_CANVAS_LOAD(放置後載入canvas失敗，不論載入時丟出何值；附dir、detail[載入失敗之原因，原生message]與cause)，以及取得預建檔時wsemi之fsEnsureBins之E_OFFLINE_MISSING、E_HASH_MISMATCH、E_SIZE_MISMATCH、E_EXTRACT、E_MANIFEST、E_ARG、E_NETWORK、E_HTTP、E_TIMEOUT等；自建錯誤之訊息只含錯誤碼、組內相對路徑、版本號、平台與處置建議，路徑、sha256與原生錯誤之message改由上列結構欄位提供，cause為不含路徑之固定詞彙(operation failed，有合格code者附code)</p>
 </div>
 
 
@@ -938,7 +940,7 @@ test()
 
     
 
-    <h4 class="name" id="checkOpt"><span class="type-signature"></span>checkOpt<span class="signature">(rd)</span><span class="type-signature"> &rarr; {undefined}</span></h4>
+    <h4 class="name" id="checkOpt"><span class="type-signature"></span>checkOpt<span class="signature">(opt)</span><span class="type-signature"> &rarr; {undefined}</span></h4>
 
     
 
@@ -950,13 +952,13 @@ test()
     <dt class="tag-description">Description:</dt>
     <dd class="tag-description"><ul class="dummy"><li><p>opt之判定(WCanvas與WCanvas.ensureBins兩個入口共用, 判定只寫這一處)</p>
 <p>本套件之入口轉傳之鍵含wsemi之fsEnsureBins之嚴格鍵(cacheDir、mirror、offline、fetch等, 給了而無效即E_ARG)，屬「有嚴格鍵」之入口：
-opt給了(非undefined、null)而非一般物件(原型為Object.prototype或null)或不可讀者拒收，不靜默視為{}，先於任何讀取、下載與通知(輸入參數之檢測機制V4、V8)</p></li></ul></dd>
+opt給了(非undefined、null)而非一般物件(原型為Object.prototype或null, 且不是陣列)或不可讀者拒收，不靜默視為{}，先於任何讀取、下載與通知(輸入參數之檢測機制V4、V8)</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="checkOpt.mjs.html">checkOpt.mjs</a>, <a href="checkOpt.mjs.html#line19">line 19</a>
+        <a href="checkOpt.mjs.html">checkOpt.mjs</a>, <a href="checkOpt.mjs.html#line31">line 31</a>
     </li></ul></dd>
     
 
@@ -1028,13 +1030,13 @@ opt給了(非undefined、null)而非一般物件(原型為Object.prototype或nul
 
         <tr>
             
-                <td class="name"><code>rd</code></td>
+                <td class="name"><code>opt</code></td>
             
 
             <td class="type">
             
                 
-<span class="param-type">function</span>
+<span class="param-type">*</span>
 
 
 
@@ -1045,7 +1047,7 @@ opt給了(非undefined、null)而非一般物件(原型為Object.prototype或nul
 
             
 
-            <td class="description last"><p>輸入wsemi之getOptReader回傳之讀取器(以其rd.opt判定: 'absent'、'object'為合格, 'invalid'、'unreadable'拒收)</p></td>
+            <td class="description last"><p>輸入呼叫端所給之opt(原樣, 於建立讀取器之前判定)</p></td>
         </tr>
 
     
@@ -1118,7 +1120,7 @@ opt給了(非undefined、null)而非一般物件(原型為Object.prototype或nul
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="ensureBins.mjs.html">ensureBins.mjs</a>, <a href="ensureBins.mjs.html#line40">line 40</a>
+        <a href="ensureBins.mjs.html">ensureBins.mjs</a>, <a href="ensureBins.mjs.html#line41">line 41</a>
     </li></ul></dd>
     
 
@@ -1247,7 +1249,7 @@ test()
                 </td>
             
 
-            <td class="description last"><p>輸入設定物件，undefined或null視為未給；原樣交wsemi之fsEnsureBins之callerOpt，由其一處完成檢測與取鍵：給了須為一般物件(原型為Object.prototype或null)，非一般物件(字串、數字、陣列、函數、類別實例、Map等)或不可讀(已撤銷之Proxy、取鍵或取值之存取器拋錯)時reject帶code為E_ARG之Error(invalid opt: must be a readable object，step為argument)，先於任何下載；其自有字串鍵屬性(含存取器，以呼叫端之opt為this，每鍵只讀一次；由wsemi檢測：names、cacheDir、mirror、offline、fetch無效即E_ARG，onProgress、onTrace與maxAttempts等數值鍵無效則視為未給)視同直接給在fsEnsureBins之opt；pkgRoot、floatingManifestUrl、callerOpt、path、fs、crypto、Readable、pipeline、spawn九個鍵不讀其值、不採用(信任錨與Node內建模組之注入鍵，只由本套件決定)，pkgRoot固定為本套件根</p></td>
+            <td class="description last"><p>輸入設定物件，undefined或null視為未給；原樣交wsemi之fsEnsureBins之callerOpt，由其一處完成檢測與取鍵：給了須為一般物件(原型為Object.prototype或null)，非一般物件(字串、數字、陣列、函數、類別實例、Map等)或不可讀(已撤銷之Proxy、取鍵或取值之存取器拋錯)時reject帶code為E_ARG之Error(invalid opt: must be a readable object，step為argument)，先於任何下載；其自有字串鍵屬性(含存取器，以呼叫端之opt為this，每鍵只讀一次；由wsemi檢測：names、cacheDir、mirror、offline、fetch、env無效即E_ARG[cacheDir為純空白者各平台一律E_ARG；env為環境變數之來源物件，其內之W_BIN_CACHE、W_BIN_MIRROR、W_BIN_OFFLINE取代process.env者，未給(undefined)用process.env，null與字串、數字等非物件者E_ARG]，onProgress、onTrace與maxAttempts等數值鍵無效則視為未給)視同直接給在fsEnsureBins之opt；pkgRoot、floatingManifestUrl、callerOpt、path、fs、crypto、Readable、pipeline、spawn九個鍵不讀其值、不採用(信任錨與Node內建模組之注入鍵，只由本套件決定)，pkgRoot固定為本套件根</p></td>
         </tr>
 
     
@@ -1311,15 +1313,17 @@ test()
     
     <dt class="tag-description">Description:</dt>
     <dd class="tag-description"><ul class="dummy"><li><p>把檔案組之各檔放置到canvas套件之資料夾(內部使用)</p>
-<p>每檔: 目標已存在且大小與SHA-256相符者略過; 否則複製為同資料夾之暫存檔並驗證其內容，再以更名覆蓋目標(原子，不讀到半檔)。
+<p>每檔: 目標已存在且大小與SHA-256相符者略過; 否則複製為同資料夾之暫存檔並驗證其內容，再以更名覆蓋目標(原子，不讀到半檔)，就位後對目標再核對一次才記為已驗證。
 更名被拒(目標被其他程序載入，Windows之DLL鎖)時，若目標此時已相符(他程序剛放妥)視為成功，否則reject E_BIN_LOCKED。
+錯誤碼依失敗之步驟: 資料夾建不出來、來源讀不到(附source)、暫存檔寫不進或讀不回、更名因其他原因失敗、就位後讀不到目標皆為E_COPY(訊息各寫明原因)，暫存檔或就位後之目標與清單不符為E_HASH_MISMATCH，只有更名時目標被占用者為E_BIN_LOCKED。
+失敗時刪除暫存檔，刪不掉者不改變主要結果，另通知'canvas-temp-kept'；每次執行時先清掉以前留下之暫存檔(只限本套件所建且其行程已不存在，或本行程記為殘留者)。
 canvas.node最後放置(中途失敗時不留下有canvas.node而缺dll之狀態)。</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="placeBins.mjs.html">placeBins.mjs</a>, <a href="placeBins.mjs.html#line170">line 170</a>
+        <a href="placeBins.mjs.html">placeBins.mjs</a>, <a href="placeBins.mjs.html#line303">line 303</a>
     </li></ul></dd>
     
 
@@ -1547,7 +1551,7 @@ canvas.node最後放置(中途失敗時不留下有canvas.node而缺dll之狀態
                 </td>
             
 
-            <td class="description last"><p>輸入通知函數(type, info)，每檔放置後通知'canvas-place'，給了而非函數視為未給，預設null</p></td>
+            <td class="description last"><p>輸入通知函數(type, info)，每檔放置後通知'canvas-place'，暫存檔刪不掉時通知'canvas-temp-kept'(只含code)，給了而非函數視為未給，預設null</p></td>
         </tr>
 
     
@@ -1587,7 +1591,7 @@ canvas.node最後放置(中途失敗時不留下有canvas.node而缺dll之狀態
                 </td>
             
 
-            <td class="description last"><p>輸入更名被占用類錯誤時之最多嘗試次數，須為1至10的整數(數字字串亦可，轉為數值)，非預期者(含小於1、大於10、小數)用預設，預設5</p></td>
+            <td class="description last"><p>輸入更名(與就位後讀取目標)遇被占用類錯誤時之最多嘗試次數，須為1至10的整數(數字字串亦可，轉為數值)，非預期者(含小於1、大於10、小數)用預設，預設5</p></td>
         </tr>
 
     
@@ -1627,7 +1631,7 @@ canvas.node最後放置(中途失敗時不留下有canvas.node而缺dll之狀態
                 </td>
             
 
-            <td class="description last"><p>輸入重試間隔基數毫秒，第n次失敗後等待delayMs乘n毫秒，須為0至1000的有效數字(數字字串亦可，轉為數值)，非預期者(含負數、大於1000、Infinity)用預設，預設100；單一檔重試之總等待至多1000乘(1+2+...+9)=45秒</p></td>
+            <td class="description last"><p>輸入重試間隔基數毫秒，第n次失敗後等待delayMs乘n毫秒，須為0至1000的有效數字(數字字串亦可，轉為數值)，非預期者(含負數、大於1000、Infinity)用預設，預設100；單一檔之更名(就位後之讀取亦同)重試之總等待至多1000乘(1+2+...+9)=45秒</p></td>
         </tr>
 
     
@@ -1740,7 +1744,7 @@ canvas.node最後放置(中途失敗時不留下有canvas.node而缺dll之狀態
 
         
 <div class="param-desc">
-    <p>回傳Promise，resolve回傳{ total, copied, skipped, exists }，reject回傳帶code之Error(E_BIN_LOCKED、E_COPY、E_HASH_MISMATCH)；訊息只含錯誤碼與組內相對路徑，目標路徑(target)、來源路徑(source)、期望值(expected)與實得值(actual)在結構欄位，cause為不含路徑之固定詞彙</p>
+    <p>回傳Promise，resolve回傳{ total, copied, skipped, exists }，reject回傳帶code之Error(E_BIN_LOCKED、E_COPY、E_HASH_MISMATCH)；訊息只含錯誤碼、組內相對路徑、原因與處置，目標路徑(target)、來源路徑(source)、期望值(expected)與實得值(actual)在結構欄位，cause為不含路徑之固定詞彙</p>
 </div>
 
 
@@ -1752,6 +1756,166 @@ canvas.node最後放置(中途失敗時不留下有canvas.node而缺dll之狀態
     <dd>
         
 <span class="param-type">Promise</span>
+
+
+
+    </dd>
+</dl>
+
+    
+
+
+
+        
+            
+
+    
+
+    <h4 class="name" id="readCacheDir"><span class="type-signature"></span>readCacheDir<span class="signature">(opt)</span><span class="type-signature"> &rarr; {Object}</span></h4>
+
+    
+
+
+
+
+<dl class="details">
+    
+    <dt class="tag-description">Description:</dt>
+    <dd class="tag-description"><ul class="dummy"><li><p>讀取WCanvas.ensureBins之opt.cacheDir(內部使用), 使純空白之值在各平台一律被拒收</p>
+<p>wsemi之fsEnsureBins只在Windows拒收結尾為空白之名稱, 其他平台與部分空白字元(如tab、全形空白)會被當成相對於工作目錄之資料夾名, 故純空白者換成''交其以「須為非空字串」拒收, 其餘原樣交其檢測
+opt.cacheDir只讀一次(存取器以原opt為this): 讀得之值由呼叫端給在fsEnsureBins之外層opt, 外層已給之鍵wsemi不再讀取callerOpt內之同名鍵</p></li></ul></dd>
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="readCacheDir.mjs.html">readCacheDir.mjs</a>, <a href="readCacheDir.mjs.html#line14">line 14</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+
+
+
+
+
+
+
+
+    <h5 class="h5-parameters">Parameters:</h5>
+    
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>opt</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">*</span>
+
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p>輸入呼叫端所給之opt(原樣; 非一般物件或不可讀者同步丟出E_ARG, 不讀取其任何鍵, 判定同WCanvas, 見checkOpt.mjs)</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<h5 class="h5-returns">Returns:</h5>
+
+        
+<div class="param-desc">
+    <p>回傳{ cacheDir }, 未給者為null(wsemi視為未給); 讀取拋錯時同步丟出E_ARG(與wsemi對不可讀之opt相同)</p>
+</div>
+
+
+
+<dl class="param-type">
+    <dt>
+        Type
+    </dt>
+    <dd>
+        
+<span class="param-type">Object</span>
 
 
 
@@ -1782,7 +1946,7 @@ canvas.node最後放置(中途失敗時不留下有canvas.node而缺dll之狀態
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 28 2026 06:54:12 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 29 2026 18:32:41 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
