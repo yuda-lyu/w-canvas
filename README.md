@@ -113,7 +113,7 @@ fs.writeFileSync('./demo.png', canvas.toBuffer('image/png'))
 - 環境變數:
   - `W_BIN_CACHE=<資料夾>`:快取改放 `<資料夾>/w-canvas/`(套件所在之 `node_modules` 唯讀時使用,多套件可共用同一資料夾)。注意複製目標 `canvas` 套件之 `build/Release` 仍須可寫(首次呼叫時);唯讀部署請於建置映像時先呼叫一次。
   - `W_BIN_MIRROR=<資料夾或 http(s) 網址>`:內網鏡像,先找鏡像再連 GitHub;結構為 `<鏡像>/w-canvas/<組識別>/build/Release/<檔>`(或壓縮檔 `<鏡像>/w-canvas/<sha256>/canvas-v3.2.5-napi-v7-win32-x64.tar.gz`)。鏡像之檔同樣以清單校驗,不符即不用。
-  - `W_BIN_OFFLINE=1`:不連網,只用快取與鏡像;缺檔時 reject 帶 `code === 'E_OFFLINE_MISSING'` 之錯誤,其訊息只列缺之檔案組(組名)與準備方法,不帶路徑、sha256 與成員檔名;整組之應放位置(`cachePath` 為組資料夾,有設鏡像時另有 `mirrorPath`)與逐成員之路徑、sha256、大小、是否缺(`bundle.files[]`)、壓縮檔來源(`bundle.archives[]`)在錯誤物件之 `err.missing[]`(見下)。
+  - `W_BIN_OFFLINE=1`:不連 GitHub,只用快取與鏡像(鏡像為網址時仍會連到該鏡像);缺檔時 reject 帶 `code === 'E_OFFLINE_MISSING'` 之錯誤,其訊息只列缺之檔案組(組名)與準備方法,不帶路徑、sha256 與成員檔名;整組之應放位置(`cachePath` 為組資料夾,有設鏡像時另有 `mirrorPath`)與逐成員之路徑、sha256、大小、是否缺(`bundle.files[]`)、壓縮檔來源(`bundle.archives[]`)在錯誤物件之 `err.missing[]`(見下)。
 - 離線部署:
   1. 在可連網之電腦設 `W_BIN_CACHE=<空資料夾>`,呼叫 `WCanvas.ensureBins()` 一次(只取至快取,不放置;亦不檢查作業系統)。
   2. 把該資料夾整個帶到內網電腦,設 `W_BIN_MIRROR=<該資料夾>`(全離線時另設 `W_BIN_OFFLINE=1`)。
@@ -140,11 +140,17 @@ fs.writeFileSync('./demo.png', canvas.toBuffer('image/png'))
 - 放置失敗時刪除本次之暫存檔(`<檔名>.<行程編號>-<亂數>.tmp`);刪不掉者不改變所回報之錯誤,`onTrace` 另收到 `canvas-temp-kept`。行程中途被結束所留下之暫存檔,於下次呼叫時清除(只清所屬行程已不存在者)。
 - 錯誤皆為帶 `code` 之 Error:`E_PLATFORM`、`E_CANVAS_MISSING`(找不到 `canvas` 套件)、`E_VERSION`、`E_BIN_LOCKED`(目標檔被占用或唯讀而無法覆蓋)、`E_COPY`(因其他原因無法放置:資料夾建不出來、快取之來源檔讀不到、寫入或讀回失敗;原因在訊息,系統之錯誤碼在 `err.cause.code`,來源檔讀不到時其路徑在 `err.source`)、`E_HASH_MISMATCH`(放置之檔與清單不符)、`E_CANVAS_LOAD`(放置後載入 `canvas` 失敗),以及取得預建檔時之 `E_OFFLINE_MISSING`、`E_HASH_MISMATCH`、`E_SIZE_MISMATCH`、`E_EXTRACT`、`E_MANIFEST`、`E_ARG`、`E_NETWORK`、`E_HTTP`、`E_TIMEOUT` 等。
 - `opt`(`WCanvas(opt)` 與 `WCanvas.ensureBins(opt)`):`undefined`、`null` 視為未給;給了須為一般物件,字串、數字、陣列(含原型被改者)、函數、類別實例、`Map` 等非一般物件或不可讀者 reject `E_ARG`(訊息 `invalid opt: must be a readable object`),先於任何下載。
-- 其他選項(皆為 `WCanvas(opt)`):`cacheDir`、`mirror`、`offline`、`fetch`、`onProgress`、`onTrace`、`maxAttempts`、`retryDelayMs`、`stallMs`、`totalMs`(轉給 wsemi 之 `fsEnsureBins`,其中 `fetch` 給了而非函數亦 reject `E_ARG`;`cacheDir` 未給〔`undefined`、`null`〕時走環境變數 `W_BIN_CACHE`,再無則預設位置〔套件根之 `bin-cache/`〕,`''`、純空白、非字串、含 NUL 字元等無效值 reject `E_ARG`,`WCanvas()` 與 `WCanvas.ensureBins()` 相同;`cacheDir`、`mirror`、`offline`、`fetch` 之檢查先於平台判定與尋找 `canvas` 套件),`debug`、`funLog`(非預期之 `platform`、`arch`、`onProgress`、`onTrace`、`stallMs`、`totalMs` 改用預設,`debug: true` 時警告,`funLog` 以 `(msg, { fn, reason, key })` 呼叫),詳見 [docs](https://yuda-lyu.github.io/w-canvas/global.html)。
+- 其他選項(皆為 `WCanvas(opt)`):`cacheDir`、`mirror`、`offline`、`fetch`、`onProgress`、`onTrace`、`maxAttempts`、`retryDelayMs`、`stallMs`、`totalMs`(轉給 wsemi 之 `fsEnsureBins`,其中 `fetch` 須回傳本體為 WHATWG `ReadableStream` 之 `Response`〔Node 內建之 `fetch` 即是;本體為 Node 之 `Readable` 者 reject `E_ARG`〕,給了而非函數亦 reject `E_ARG`;`cacheDir` 未給〔`undefined`、`null`〕時走環境變數 `W_BIN_CACHE`,再無則預設位置〔套件根之 `bin-cache/`〕,`''`、純空白、非字串、含 NUL 字元等無效值 reject `E_ARG`,`WCanvas()` 與 `WCanvas.ensureBins()` 相同;`cacheDir`、`mirror`、`offline`、`fetch` 之檢查先於平台判定與尋找 `canvas` 套件),`debug`、`funLog`(非預期之 `platform`、`arch`、`onProgress`、`onTrace`、`stallMs`、`totalMs` 改用預設,`debug: true` 時警告,`funLog` 以 `(msg, { fn, reason, key })` 呼叫),詳見 [docs](https://yuda-lyu.github.io/w-canvas/global.html)。
 - `WCanvas.ensureBins(opt)` 另收 `env`(環境變數之來源物件,用以取代 `process.env` 之 `W_BIN_CACHE`、`W_BIN_MIRROR`、`W_BIN_OFFLINE`;`null`、字串、數字等非物件者 reject `E_ARG`)。
-- 同一行程內同時多次呼叫 `WCanvas()` 時,對同一 `canvas` 套件只放置一次,其餘呼叫等候並得同一結果(`onTrace` 收到 `canvas-place-join`)。該次失敗而等候者之快取資料夾與其不同時,等候者以自己之快取資料夾再試一次。
+  - `env` 之各值須為字串(同 `process.env`),布林、數字等非字串者視為未設定:要離線請給 `W_BIN_OFFLINE: '1'` 或 `'true'`,或改用 `opt.offline: true`。
+  - `env` 亦供讀取 `SystemRoot`(系統內建 `tar.exe` 之位置)、`COMPUTERNAME` 與 `HOSTNAME`(跨行程鎖所記之主機名)。只改 `W_BIN_*` 者宜給 `{ ...process.env, W_BIN_CACHE: '<資料夾>' }`。
+- 同一行程內同時多次呼叫 `WCanvas()` 時,對同一 `canvas` 套件只放置一次,其餘呼叫等候並得同一結果(`onTrace` 收到 `canvas-place-join`)。該次失敗而等候者之快取資料夾與其不同時,等候者以自己之快取資料夾再試一次。是否為同一資料夾依實際位置判斷(連結依其所指處,Windows 不分大小寫)。
 
 ## Breaking changes
+
+晚於 1.0.71:
+
+- 同一行程內等候同一次放置之呼叫,其快取資料夾是否與進行者相同,依實際位置判斷(連結依其所指處,Windows 不分大小寫),原依字串比對。以不同大小寫或經連結給同一快取資料夾而該次放置失敗時,等候者得同一錯誤,不再試一次。
 
 晚於 1.0.70:
 
@@ -174,7 +180,7 @@ fs.writeFileSync('./demo.png', canvas.toBuffer('image/png'))
 - 本套件自組之錯誤(`E_PLATFORM`、`E_CANVAS_MISSING`、`E_VERSION`、`E_BIN_LOCKED`、`E_COPY`、`E_HASH_MISMATCH`、`E_CANVAS_LOAD`)改以 wsemi 之 `genErr` 產生:`code` 與附加欄位(`platform`、`arch`、`installed`、`expected`、`step`、`file`、`target`)仍為自有可列舉屬性,`cause`(`E_BIN_LOCKED`、`E_COPY`、`E_CANVAS_LOAD`)改為自有不可列舉屬性,故 `Object.keys(err)` 與 `JSON.stringify(err)` 不再含 `cause`,仍可由 `err.cause` 讀取。
 - 自建錯誤之訊息不再含絕對路徑、sha256 與原生錯誤之 `message`:訊息只含錯誤碼、組內相對路徑(`err.file`)、版本號、平台與處置建議,這些資訊改由結構欄位提供(結構欄位不在訊息之限,記錄時請自行斟酌是否輸出):
   - `E_VERSION`:新增 `dir`(`canvas` 套件資料夾),訊息不再含 `at <資料夾>`。
-  - `E_CANVAS_LOAD`:新增 `dir` 與 `detail`(載入失敗之原因,取自 wsemi 之 `getErrorMessage`:Error 為其 `message`,字串丟出值為其本身),訊息改為 `canvas could not be loaded (<錯誤碼>). The reason is in err.detail.`,括號內之錯誤碼須在 wsemi 之 `getDiagBriefErr` 之允許集合內(系統錯誤名如 `ENOENT`、`EPERM`,與 Node 內部代碼如 `ERR_DLOPEN_FAILED`、`MODULE_NOT_FOUND`),集合外或無者為 `error`。`onTrace` 之 `canvas-load` 事件欄位不變。
+  - `E_CANVAS_LOAD`:新增 `dir` 與 `detail`(載入失敗之原因,取自 wsemi 之 `getErrorMessage`:Error 為其 `message`,字串丟出值為其本身),訊息改為 `w-canvas: canvas could not be loaded (<錯誤碼>). The reason is in err.detail.`,括號內之錯誤碼須在 wsemi 之 `getDiagBriefErr` 之允許集合內(系統錯誤名如 `ENOENT`、`EPERM`,與 Node 內部代碼如 `ERR_DLOPEN_FAILED`、`MODULE_NOT_FOUND`),集合外或無者為 `error`。`onTrace` 之 `canvas-load` 事件欄位不變。
   - `E_BIN_LOCKED`:訊息只含組內相對路徑、錯誤碼與處置(原含目標檔絕對路徑與 sha256);新增 `expected`(`{ sha256, size }`),目標檔絕對路徑仍在 `target`。
   - `E_COPY`:訊息只含組內相對路徑與錯誤碼(原含目標資料夾與原錯誤之 `message`);目標檔絕對路徑仍在 `target`,原錯誤之 `message` 不再提供。
   - `E_HASH_MISMATCH`(放置步驟):訊息只含組內相對路徑(原含來源檔絕對路徑、sha256 與大小);新增 `source`(來源檔絕對路徑)、`expected` 與 `actual`(皆 `{ sha256, size }`)。

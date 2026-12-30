@@ -8,6 +8,7 @@ import isestr from 'wsemi/src/isestr.mjs'
 import genErr from 'wsemi/src/genErr.mjs'
 import fsIsFile from 'wsemi/src/fsIsFile.mjs'
 import fsReadJson from 'wsemi/src/fsReadJson.mjs'
+import fsRealPath from 'wsemi/src/fsRealPath.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import getTrace from 'wsemi/src/getTrace.mjs'
 import getDiagBriefErr from 'wsemi/src/getDiagBriefErr.mjs'
@@ -164,8 +165,16 @@ let loadCanvas = async (cv, trace) => {
 }
 
 
+//srcKeyOf, 來源(組資料夾)之比對鍵: 實際位置(解開連結; 取不到者為絕對路徑), Windows不分大小寫
+let srcKeyOf = (src) => {
+    let r = fsRealPath(src)
+    let k = r === null ? path.resolve(src) : r
+    return process.platform === 'win32' ? k.toLowerCase() : k
+}
+
+
 //placeShared, 放置: 同行程內同一canvas資料夾同時只進行一次, 進行中者則加入(送固定事件canvas-place-join)並得同一結果
-//加入之放置失敗時, 來源(src, 組資料夾)相同者得同一錯誤(再試亦同), 來源不同者以自己之來源再試一次(他人之快取夾讀不到或內容被改, 不代表自己者亦然); 期間已有另一個在進行者先加入該次
+//加入之放置失敗時, 來源(src, 組資料夾; 是否相同見srcKeyOf)相同者得同一錯誤(再試亦同), 來源不同者以自己之來源再試一次(他人之快取夾讀不到或內容被改, 不代表自己者亦然); 期間已有另一個在進行者先加入該次
 let placeShared = async (files, dir, src, trace) => {
     for (let cur = inflight.get(dir); cur; cur = inflight.get(dir)) {
         if (trace) {
@@ -175,7 +184,7 @@ let placeShared = async (files, dir, src, trace) => {
             return await cur.job
         }
         catch (err) {
-            if (cur.src === src) {
+            if (srcKeyOf(cur.src) === srcKeyOf(src)) {
                 throw err
             }
         }
@@ -200,7 +209,7 @@ let placeShared = async (files, dir, src, trace) => {
  * 本版只支援win32-x64。其他平台若canvas自身之build/Release/canvas.node已存在(例如使用端自行編譯)則直接載入，否則reject E_PLATFORM。
  *
  * 離線與內網之用法(環境變數W_BIN_CACHE、W_BIN_MIRROR、W_BIN_OFFLINE)見README〈外部執行檔〉，部署前可預先調用WCanvas.ensureBins()取得。
- * 同一行程內同時多次調用時，對同一canvas套件之放置共用同一次進行(加入者之onTrace收到canvas-place-join)，結果相同；該次失敗而加入者之快取資料夾與其不同時，加入者以自己之快取資料夾再試一次。
+ * 同一行程內同時多次調用時，對同一canvas套件之放置共用同一次進行(加入者之onTrace收到canvas-place-join)，結果相同；該次失敗而加入者之快取資料夾與其不同時(依實際位置判斷，Windows不分大小寫)，加入者以自己之快取資料夾再試一次。
  * Windows下目標檔若被其他行程載入(例如換版時舊版canvas.node仍在執行中)無法覆蓋，reject E_BIN_LOCKED，須先結束載入舊版之行程。
  * 放置失敗時刪除本次之暫存檔，刪不掉者不改變所回報之錯誤(onTrace另收到canvas-temp-kept)，下次調用時再清除。
  *
@@ -214,7 +223,7 @@ let placeShared = async (files, dir, src, trace) => {
  * @param {String} [opt.cacheDir=undefined] 輸入快取資料夾(其下為<組識別>/build/Release/...)，給了即優先於環境變數W_BIN_CACHE，未給(undefined、null)為預設位置(環境變數W_BIN_CACHE，再無則套件根之bin-cache/)，給了即原樣轉傳給wsemi之fsEnsureBins檢測：''、純空白(各平台一律)、非字串、含NUL字元等無效值皆拒收(E_ARG)，不改走環境變數或預設位置
  * @param {String} [opt.mirror=undefined] 輸入鏡像(本地資料夾或http(s)基底網址)，給了即優先於環境變數W_BIN_MIRROR(空字串為不使用鏡像)，轉傳給wsemi之fsEnsureBins檢測
  * @param {Boolean} [opt.offline=undefined] 輸入是否離線，給了即優先於環境變數W_BIN_OFFLINE，轉傳給wsemi之fsEnsureBins檢測
- * @param {Function} [opt.fetch=undefined] 輸入fetch函數(測試注入或處理認證)，未給(undefined、null)時用全域fetch，給了而非函數時原樣轉傳給wsemi之fsEnsureBins拒收(E_ARG，fetch為安全相關之注入點，不靜默改用全域fetch)
+ * @param {Function} [opt.fetch=undefined] 輸入fetch函數(測試注入或處理認證)，須回傳本體(body)為WHATWG ReadableStream之Response(Node內建之fetch即是；本體為Node之Readable者不支援，E_ARG)，未給(undefined、null)時用全域fetch，給了而非函數時原樣轉傳給wsemi之fsEnsureBins拒收(E_ARG，fetch為安全相關之注入點，不靜默改用全域fetch)
  * @param {Function} [opt.onProgress=null] 輸入進度通知函數，收到wsemi之fsEnsureBins之進度事件{ pkg, step, name, ... }，其拋錯皆忽略，轉傳給wsemi之fsEnsureBins檢測
  * @param {Function} [opt.onTrace=null] 輸入觀察回調函數，格式為(e)=>{}，e為凍結之事件物件{ type, ... }，於事件發生當下同步呼叫，拋錯皆忽略，供測試以事件同步與診斷；除wsemi之fsEnsureBins之事件(manifest、cache、download、extract、publish、ready等)外，另有本函數之事件：canvas-platform(含platform、arch、supported)、canvas-place-join(加入同一行程內進行中之放置，無其他欄位)、canvas-place(每個檔案放置後，含path與result為skip[已相符]、copy[本次寫入]、exists[寫入時他行程已放妥])、canvas-temp-kept(放置失敗而暫存檔刪不掉，只含code)、canvas-placed(整組放置後，含total、copied、skipped、exists)、canvas-load(載入canvas後，含ok與code)，預設null
  * @param {Integer} [opt.maxAttempts=3] 輸入下載之最多嘗試次數，轉傳給wsemi之fsEnsureBins檢測

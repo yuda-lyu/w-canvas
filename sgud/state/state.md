@@ -7,7 +7,7 @@
 ## 取得並載入 node-canvas `WCanvas`
 
 - 現況: 已實作並發布(僅 win32-x64;最近一次行為變更晚於 1.0.70,見下 2026-12-29 筆):`src/WCanvas.mjs`(預設匯出 `WCanvas(opt)`,掛 `WCanvas.ensureBins`)、`src/ensureBins.mjs`(轉呼叫 wsemi `fsEnsureBins`,tgz 檔案組)、`src/checkOpt.mjs`(兩入口共用之 opt 判定)、`src/readCacheDir.mjs`(`ensureBins` 之 `cacheDir` 先讀)、`src/placeBins.mjs`(把清單所載之全部成員〔現為 46 檔〕放進 canvas 套件之 `build/Release`)、`bin/manifest.json`(官方預建檔 `canvas-v3.2.5-napi-v7-win32-x64.tar.gz`,46 成員:`canvas.node` 與 45 個 dll;版本與檔數以清單為準,2026-12-17 起)、`toolg/genBinManifest.mjs`(產生清單並以 GitHub release API digest 核對)、`toolg/gDistRollup.mjs`(UMD;標準寫法 `'./src'`、`'./dist'` 相對 cwd,依 dspec〈自有套件之發布與建置腳本〉,2026-11-02 起)、`g.mjs`(範例)、README.
-- 規則: `sgud/rule/rulebook.md` R-BIN-EXE-01、R-CANVAS-PLACE-01、R-CANVAS-API-01、R-CANVAS-VER-01.
+- 規則: `sgud/rule/rulebook.md`、`rulebook_place.md`、`rulebook_api.md` R-BIN-EXE-01、R-CANVAS-PLACE-01、R-CANVAS-API-01、R-CANVAS-VER-01.
 - 測試: `test/unit-binManifest.test.mjs`(清單、套件設定、README、忽略規則、`npm pack --dry-run`、src 無自寫下載)、`test/unit-WCanvas.test.mjs`(假組與假 canvas:opt K3、平台分支、放置與修補、版本、離線、鏡像壓縮檔、`placeBins` 各錯誤)、`test/unit-dist.test.mjs`(以副本並指定 cwd 執行 `toolg/gDistRollup.mjs`,驗建出之 dist:產物存在、匯出、external 之 `require`/`define`/全域三分支,與裝在專案內之使用)、`test/api-WCanvas.test.mjs`(真實官方資產,連網一次:首次下載、第二次快取、離線與鏡像、鏡像竄改、3 行程同時首次 ×3 輪、快取竄改、build/Release 竄改、真實 E_BIN_LOCKED、預取、UMD 配真 canvas、預設快取位置).指令 `npm test`(mocha --parallel;2026-12-29 起 unit 3 檔共 116 案,另 `api-WCanvas` 12 案須連網).
 - 驗證: 2026-11-01 全套連跑 4 次皆綠(55、55、55、56 案〔末次含 UMD 配真 canvas 案〕,各約 30 秒);變異 22 項皆被殺(M22 為單組清單下之等價變異,預期存活);細節見主控任務 20261031175415 `agent-out/wcanvas-修正報告.md`.未經第三方外審(本輪未列外審).
 - 建置驗證(2026-11-02): 於套件根依 `script.txt` 實跑 `cleanFolder` → jsdoc → `gDistRollup`,`dist/w-canvas.umd.js`(94301 位元組)與 `.map`(114886 位元組)之 sha256 與改前逐位元組相同,匯出 `ensureBins`,外部 `require` 為 8 個 Node 內建模組;`docs/` 重產,僅頁尾產生時間不同.`unit-binManifest` 之 npm 包內容案已依 dspec〈自有套件之npm發布範圍〉原則 4 改為要求 `sgud/` 隨包發布(與工作樹 `.npmignore` 不列 `sgud` 一致),規則帳本 R-BIN-EXE-01 第 2 點同步.
@@ -26,5 +26,10 @@
   - 載入: 不論 `canvas` 丟出何值皆 `E_CANVAS_LOAD`.
   - 驗證: unit 3 檔 116 案全過;新舊 `src` 對拍 42 情境 0 處不同;`npm test` 全套 128 案全過(主控 2026-12-29 連網跑,含 `api-WCanvas` 12 案以 3.2.5 之官方資產,且以重建之 `dist` 執行).
   - 暫存檔名不縮短(主控裁定 2026-12-29):實測目標路徑 236~626 字元皆可放置,縮短後認不出自己所建之暫存檔.
-- 待辦: 再升 `canvas` 時依 R-CANVAS-VER-01 一起改.
+- 第五批外審發現之修正(fh1951,2026-12-31,晚於 1.0.71;版本號未動):
+  - 放置: 等候同一次放置者以實際位置比對快取資料夾(`src/WCanvas.mjs` 之 `srcKeyOf`);記錄條件之註解改為只說明記錄之條件(行為不變).
+  - 文件: `env` 各值、`fetch` 回傳值、`E_CANVAS_LOAD` 訊息之前綴(README 與 JSDoc);`src/readCacheDir.mjs` 註明待移除.
+  - 測試: `unit-WCanvas` 增 4 案(`cacheDir` 為 `undefined`、清單毀損時之先檢、同一來源之不同寫法、計算雜湊期間識別改變).
+  - 驗證: 2026-12-31 全套(排除須連網下載之 `api-WCanvas`)120 passing、0 failing;機械變異 12 項全數殺死(其中 1 項首輪存活,補「取不到實際位置」之情形後轉被殺).全套(含自官方網址下載之 `api-WCanvas` 12 案)132 passing、0 failing(2026-12-31 03:23,以 `src` 執行).
+- 待辦: 再升 `canvas` 時依 R-CANVAS-VER-01 一起改;移除 `src/readCacheDir.mjs`(R-CANVAS-API-01 之 6b).
 - 已知缺口: 見規則帳本各條〈已知限制〉(只有 win32-x64;換版時舊 canvas.node 被載入則 `E_BIN_LOCKED`;行程被殺所遺留之 `*.tmp` 於下次呼叫時清除;快取資料夾絕對路徑逾 210 字元時首次取得會失敗,見回饋 #19).

@@ -201,7 +201,7 @@ let errCopy = (f, to, step, err, more = {}) => {
 }
 
 
-//verifyPlaced, 就位之後對目標再核對一次(一般檔案、大小與雜湊皆符合), 通過才記為已驗證(見inspect): 更名與記錄之間被他程序換掉者不得當成已放妥
+//verifyPlaced, 就位之後對目標再核對一次(一般檔案、大小與雜湊皆符合); 記為已驗證之條件見inspect: 內容相符, 且計算雜湊之前後檔案識別未變
 //讀不到者依同一次數與間隔重試占用類錯誤, 仍讀不到者E_COPY; 讀得到而不符者E_HASH_MISMATCH
 let verifyPlaced = async (f, to, attempts, delayMs) => {
     let r = null

@@ -1125,6 +1125,24 @@ describe(`WCanvas (fake bundle)`, function() {
                 assert.strict.equal(n, 1)
             })
 
+            //cacheDir給了undefined(含存取器回傳undefined)者視為未給且只讀一次: 其後即使改回他值亦不採用, 用預設位置(套件根之bin-cache/)
+            it(`should take a cacheDir that reads as undefined as not given, reading it only once, in WCanvas.ensureBins`, async function() {
+                let t = await setup('cacheUndef')
+                let reads = 0
+                let o = { mirror: '', offline: true, env: {} }
+                Object.defineProperty(o, 'cacheDir', {
+                    get() {
+                        reads++
+                        return reads === 1 ? undefined : path.join(t.pkg.fdPkg, 'second-read')
+                    },
+                    enumerable: true,
+                })
+                let err = await catchErr(() => t.W.ensureBins(o))
+                assert.strict.equal(err && err.code, 'E_OFFLINE_MISSING', err && err.message)
+                assert.strict.equal(err.missing[0].cachePath, path.join(t.pkg.fdPkg, 'bin-cache', fb.bundleId))
+                assert.strict.equal(reads, 1)
+            })
+
             //b/7: WCanvas.ensureBins之opt.env(環境變數來源物件): 給了而非物件即E_ARG, 物件則取代process.env(其內無W_BIN_*即不採用本機之設定); WCanvas不採用此鍵
             it(`should take opt.env of WCanvas.ensureBins as the source of W_BIN_CACHE, W_BIN_MIRROR and W_BIN_OFFLINE, reject a non-object with E_ARG, and ignore it in WCanvas`, async function() {
                 let t = await setup('envKey')
@@ -1185,6 +1203,22 @@ describe(`WCanvas (fake bundle)`, function() {
                 assert.strict.equal(fs.existsSync(fdOk), false)
                 noEffects(t, 'strict keys')
                 noEffects(tNone, 'strict keys without canvas')
+            })
+
+            //D2: 先檢只回報引數錯誤: 清單毀損時, 不支援之平台不需預建檔故仍為E_PLATFORM; 引數無效者仍先以E_ARG拒收; 支援之平台由正式之呼叫回報E_MANIFEST
+            it(`should report only invalid arguments from the check made before the platform, leaving a damaged manifest to the call that needs it`, async function() {
+                let t = await setup('strictManifest')
+                fs.writeFileSync(path.join(t.pkg.fdPkg, 'bin', 'manifest.json'), '{')
+                let fd = path.join(t.pkg.fdPkg, 'cache')
+                let e0 = await catchErr(() => t.W.ensureBins({ cacheDir: fd, names: [], env: {} }))
+                assert.strict.equal(e0 && e0.code, 'E_MANIFEST', 'the manifest must be damaged in this case')
+                let e1 = await catchErr(() => t.W({ platform: 'linux', arch: 'x64', cacheDir: fd }))
+                assert.strict.equal(e1 && e1.code, 'E_PLATFORM', e1 && e1.message)
+                let e2 = await catchErr(() => t.W({ platform: 'linux', arch: 'x64', cacheDir: '' }))
+                assert.strict.deepStrictEqual([e2 && e2.code, e2 && e2.step, e2 && e2.message], ['E_ARG', 'argument', 'fsEnsureBins: invalid opt.cacheDir: must be a non-empty string'])
+                let e3 = await catchErr(() => t.W({ platform: 'win32', arch: 'x64', cacheDir: fd }))
+                assert.strict.equal(e3 && e3.code, 'E_MANIFEST', e3 && e3.message)
+                noEffects(t, 'damaged manifest')
             })
 
             //D2: 四鍵皆未給時不做先檢(不讀清單); 給了任一鍵才做
@@ -1691,10 +1725,11 @@ describe(`WCanvas (fake bundle)`, function() {
         })
 
         //joinRun, 同時呼叫WCanvas於同一canvas資料夾而快取夾各異之情境: 第一個呼叫進行放置時, 其餘呼叫皆已加入(各送出canvas-place-join)之後才讓放置繼續(事件閘門, 不以等待時間同步)
-        //callers為[{ cache(快取夾名), fail(其來源之複製是否失敗) }]; 回傳{ rs(各呼叫之{ C }或{ err }), evs(各呼叫之事件), copies(各快取夾之第一個檔之複製次數), t }
-        let joinRun = async(tag, callers) => {
+        //callers為[{ cache(快取夾名), fail(其來源之複製是否失敗), gone(失敗時其快取夾是否已被移除), denied(失敗後是否取不到其快取夾之實際位置) }]; prepare(dirOf)於取得各快取夾之前執行; 回傳{ rs(各呼叫之{ C }或{ err }), evs(各呼叫之事件), copies(各快取夾之第一個檔之複製次數), t }
+        let joinRun = async(tag, callers, prepare = () => {}) => {
             let t = await setup(tag)
             let dirOf = (c) => path.join(t.pkg.fdPkg, c)
+            prepare(dirOf)
             for (let c of new Set(callers.map((v) => v.cache))) {
                 await t.W.ensureBins({ cacheDir: dirOf(c), mirror: '', offline: false })
             }
@@ -1711,6 +1746,15 @@ describe(`WCanvas (fake bundle)`, function() {
             let joined = 0
             let timer = setTimeout(open, 15000) //安全上限: 沒有加入事件之版本不致懸置(其後之斷言會失敗)
             let copyOrig = fs.promises.copyFile
+            let realOrig = fs.realpathSync.native
+            let deny = (fd) => {
+                fs.realpathSync.native = (p, ...rest) => {
+                    if (String(p).toLowerCase().startsWith(fd.toLowerCase())) {
+                        throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' })
+                    }
+                    return realOrig.call(fs.realpathSync, p, ...rest)
+                }
+            }
             fs.promises.copyFile = async(a, b, ...rest) => {
                 let c = callers.find((v) => String(a).startsWith(dirOf(v.cache) + path.sep))
                 if (String(a).endsWith('liba-1.dll')) {
@@ -1719,6 +1763,12 @@ describe(`WCanvas (fake bundle)`, function() {
                 reached()
                 await gate
                 if (c.fail) {
+                    if (c.gone) {
+                        fs.rmSync(dirOf(c.cache), { recursive: true, force: true })
+                    }
+                    if (c.denied) {
+                        deny(dirOf(c.cache))
+                    }
                     throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' })
                 }
                 return copyOrig.call(fs.promises, a, b, ...rest)
@@ -1754,6 +1804,7 @@ describe(`WCanvas (fake bundle)`, function() {
                 clearTimeout(timer)
                 open()
                 fs.promises.copyFile = copyOrig
+                fs.realpathSync.native = realOrig
             }
             return { rs, evs, copies, t }
         }
@@ -1775,6 +1826,30 @@ describe(`WCanvas (fake bundle)`, function() {
             assert.strict.deepStrictEqual(r.rs.map((v) => v.err && v.err.code), ['E_COPY', 'E_COPY'])
             assert.strict.deepStrictEqual(r.copies, { c1: 1 })
             assert.strict.deepStrictEqual(r.evs.map((es) => countOf(es, 'canvas-place-join')), [0, 1])
+        })
+
+        //R-CANVAS-PLACE-01 之 5: 來源是否相同依實際位置判斷(Windows不分大小寫): 同一快取資料夾以不同大小寫或經連結給予者為同一來源, 得同一錯誤而不再試
+        it(`should treat the same cache folder given in another letter case (Windows) or through a link as the same source`, async function() {
+            let cases = [{
+                tag: 'link',
+                names: ['c1', 'c2'],
+                prepare: (dirOf) => {
+                    fs.mkdirSync(dirOf('c1'))
+                    fs.symlinkSync(dirOf('c1'), dirOf('c2'), 'junction')
+                },
+            }]
+            if (process.platform === 'win32') {
+                cases.push({ tag: 'case', names: ['c1', 'C1'] })
+                cases.push({ tag: 'gone', names: ['c1', 'C1'], gone: true }) //快取夾已被移除者, 其段之大小寫依所給之寫法
+                cases.push({ tag: 'denied', names: ['c1', 'C1'], denied: true }) //取不到實際位置者以絕對路徑比對
+            }
+            for (let c of cases) {
+                let r = await joinRun(`joinAlias-${c.tag}`, c.names.map((cache) => ({ cache, fail: true, gone: c.gone, denied: c.denied })), c.prepare)
+                assert.strict.deepStrictEqual(r.rs.map((v) => v.err && v.err.code), ['E_COPY', 'E_COPY'], c.tag)
+                assert.ok(r.rs[0].err === r.rs[1].err, `${c.tag}: both callers must get the same error object`)
+                assert.strict.deepStrictEqual(r.copies, { [c.names[0]]: 1 }, c.tag)
+                assert.strict.deepStrictEqual(r.evs.map((es) => countOf(es, 'canvas-place-join')), [0, 1], c.tag)
+            }
         })
 
         //D4: 三者以上時依序各以自己之來源試一次, 期間仍只有一個放置在進行(其餘再加入)
@@ -2839,6 +2914,77 @@ describe(`WCanvas (fake bundle)`, function() {
             }
             return reads
         }
+
+        //R-CANVAS-PLACE-01 之 2: 就位後之核對只證明計算雜湊當時之內容; 計算之後識別已改變(或已不存在)者, 本次仍為已放妥而不記為已驗證, 下一次呼叫重新核對(被換掉者即修復)
+        it(`should not remember a placed file whose identity changed while it was being hashed, and check it again on the next call`, async function() {
+
+            //afterHash, 就位後核對時對目標之第二次lstat(計算雜湊之後)改以change處置
+            let afterHash = (m, change) => {
+                let fpDll = path.join(m.fdRelease, 'liba-1.dll')
+                let renamed = false
+                let n = 0
+                return {
+                    rename: (orig) => async(a, b) => {
+                        await orig(a, b)
+                        if (b === fpDll) {
+                            renamed = true
+                        }
+                    },
+                    lstat: (orig) => async(fp, ...rest) => {
+                        if (fp === fpDll && renamed) {
+                            n++
+                            if (n === 2) {
+                                return change(fpDll, () => orig(fp, ...rest))
+                            }
+                        }
+                        return orig(fp, ...rest)
+                    },
+                }
+            }
+
+            //識別已改變、已不存在: 內容實際未變, 下一次呼叫重新計算雜湊後略過
+            let cases = [
+                {
+                    tag: 'changed',
+                    change: async(fp, get) => {
+                        let st = await get()
+                        return Object.assign(Object.create(st), { ino: st.ino + 1n })
+                    },
+                    reads: 1,
+                },
+                {
+                    tag: 'missing',
+                    change: async() => {
+                        throw errOf('ENOENT')
+                    },
+                    reads: 1,
+                },
+                { tag: 'untouched', change: (fp, get) => get(), reads: 0 }, //對照: 識別未變者記為已驗證, 不再計算
+            ]
+            for (let c of cases) {
+                let m = mk('afterHash')
+                let r1 = await withStubs(afterHash(m, c.change), () => placeBins(m.files, m.fdTar))
+                assert.strict.deepStrictEqual(r1, { total: 3, copied: 3, skipped: 0, exists: 0 }, c.tag)
+                let r2 = null
+                let reads = await readsOf(m, async() => {
+                    r2 = await placeBins(m.files, m.fdTar)
+                })
+                assert.strict.deepStrictEqual([r2, reads], [{ total: 3, copied: 0, skipped: 3, exists: 0 }, c.reads], c.tag)
+            }
+
+            //真的被換掉(同大小之他檔): 本次已核對過而為已放妥, 下一次呼叫修復
+            let m = mk('afterHashSwap')
+            let r1 = await withStubs(afterHash(m, (fp, get) => {
+                fs.writeFileSync(`${fp}.new`, Buffer.alloc(2000, 9))
+                fs.renameSync(`${fp}.new`, fp)
+                return get()
+            }), () => placeBins(m.files, m.fdTar))
+            assert.strict.deepStrictEqual(r1, { total: 3, copied: 3, skipped: 0, exists: 0 })
+            assert.strict.notDeepStrictEqual(hashesOf(m.fdRelease), want(), 'the file must have been replaced in this case')
+            let r2 = await placeBins(m.files, m.fdTar)
+            assert.strict.deepStrictEqual(r2, { total: 3, copied: 1, skipped: 2, exists: 0 })
+            assert.strict.deepStrictEqual(hashesOf(m.fdRelease), want())
+        })
 
         //D5②: 已驗證之記錄於目標不存在、非一般檔、大小不符、算不出雜湊時一併刪除(其後即使識別回復原狀亦重新計算雜湊); 皆符合者保留(同一行程內不重複計算)
         it(`should forget a remembered target when it is found missing, not a regular file, of another size or unreadable, and hash it again afterwards`, async function() {
