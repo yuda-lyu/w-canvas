@@ -10,7 +10,7 @@ import { pinnedVersion, manifestOf, nameAssetOf } from './tools/pinned.mjs'
 
 
 //規格: 外部執行檔之存放下載校驗與離線(制式規格) S1、S3、S5、M1、M2、M3、M6、D1、D5、E2、O5、§8 T1; 清單為官方預建檔(廠商檔, 釘選版本標籤)之檔案組canvas
-//版本、檔數、壓縮檔名與大小皆不寫死: 釘選版本取自package.json之dependencies.canvas, 清單取自bin/manifest.json(單一來源見tools/pinned.mjs, 清單在it內讀, 缺清單時單案失敗而非整檔載入失敗)
+//版本、檔數、壓縮檔名與大小皆不寫死: 釘選版本取自package.json之optionalDependencies.canvas, 清單取自bin/manifest.json(單一來源見tools/pinned.mjs, 清單在it內讀, 缺清單時單案失敗而非整檔載入失敗)
 describe(`bin/manifest.json`, function() {
     this.timeout(180000)
 
@@ -122,10 +122,22 @@ describe(`bin/manifest.json`, function() {
     //預建檔須與canvas之JS同版: package.json釘選確切版本(非範圍), 已安裝者亦同版
     it(`should pin canvas to the exact version of the prebuilt files, and the installed canvas has that version`, function() {
         let pkg = pkgOf()
-        assert.strict.equal(/^\d+\.\d+\.\d+$/.test(pkg.dependencies.canvas), true, pkg.dependencies.canvas)
+        let pinned = pkg.optionalDependencies.canvas
+        assert.strict.equal(/^\d+\.\d+\.\d+$/.test(pinned), true, pinned)
         let installed = JSON.parse(fs.readFileSync('node_modules/canvas/package.json', 'utf8')).version
-        assert.strict.equal(installed, pkg.dependencies.canvas)
+        assert.strict.equal(installed, pinned)
         assert.strict.equal(installed, manifestOf().version)
+    })
+
+    //R-CANVAS-VER-01規則3: canvas之安裝腳本失敗(連不到GitHub)時npm只略過canvas, 不使整個安裝失敗; 列於dependencies者npm一律以失敗收場
+    it(`should list canvas in optionalDependencies only, in package.json and in package-lock.json`, function() {
+        let pkg = pkgOf()
+        let lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'))
+        for (let v of [pkg, lock.packages['']]) {
+            assert.strict.deepStrictEqual(Object.keys(v.optionalDependencies), ['canvas'])
+            assert.strict.equal(['dependencies', 'devDependencies', 'peerDependencies'].some((k) => Object.hasOwn(v[k] ?? {}, 'canvas')), false)
+        }
+        assert.strict.equal(lock.packages['node_modules/canvas'].optional, true)
     })
 
     //E4/D5: tgz自wsemi 1.9.38起支援

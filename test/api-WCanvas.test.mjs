@@ -149,7 +149,7 @@ describe(`WCanvas (real prebuilt files)`, function() {
         let ts = typesOf(r)
         assert.strict.equal(ts.includes('download') && ts.includes('downloaded') && ts.includes('extract') && ts.includes('publish') && ts.includes('ready'), true, ts.join())
         assert.strict.equal(eventOf(r, 'cache').hit, false)
-        assert.strict.equal(eventOf(r, 'download').file, nameAssetOf()) //官方資產之檔名由釘選版本導出(package.json之dependencies.canvas)
+        assert.strict.equal(eventOf(r, 'download').file, nameAssetOf()) //官方資產之檔名由釘選版本導出(package.json之optionalDependencies.canvas)
         assert.strict.equal(eventOf(r, 'downloaded').ok, true)
         assert.strict.equal(eventOf(r, 'publish').result, 'placed')
         assert.strict.deepStrictEqual(placedOf(r), { total: nMembers, copied: nMembers, skipped: 0, exists: 0 })

@@ -1,7 +1,7 @@
 //產生bin/manifest.json(規格M1、M6: 依官方預建檔之實際內容計算sha256與大小, 不手寫)
 //用法: node toolg/genBinManifest.mjs [--fp <本機已下載之官方預建檔>]
 //      未給--fp時自url下載至./tmp/genBinManifest/(15MB), 下載後須符合GitHub release API公告之asset digest(規格M3), 取不到公告時於清單note載明「首次下載自算」
-//流程(規格U3): 升canvas版本時, 同時改package.json之dependencies.canvas(確切版本)並重跑本工具 → 跑測試(含unit-binManifest) → 發布新版(預建檔須與canvas之JS同版)
+//流程(規格U3): 升canvas版本時, 同時改package.json之optionalDependencies.canvas(確切版本)並重跑本工具 → 跑測試(含unit-binManifest) → 發布新版(預建檔須與canvas之JS同版)
 //壓縮檔之成員以Windows內建tar.exe(System32, bsdtar)解至./tmp/genBinManifest/計算(Git Bash之tar為GNU tar, 不支援zip), 結束時刪除
 import fs from 'fs'
 import path from 'path'
@@ -37,9 +37,9 @@ let bundles = (version) => {
 //---- 以下不需修改 ----
 
 let pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'))
-let version = pkg.dependencies.canvas
+let version = pkg.optionalDependencies.canvas
 if (!/^\d+\.\d+\.\d+$/.test(version)) {
-    console.log(`package.json dependencies.canvas must be an exact version: ${version}`)
+    console.log(`package.json optionalDependencies.canvas must be an exact version: ${version}`)
     process.exit(1)
 }
 

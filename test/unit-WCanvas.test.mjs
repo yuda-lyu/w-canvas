@@ -14,7 +14,7 @@ import placeBins from '../src/placeBins.mjs'
 
 //以假檔案組(3檔, tar.gz經System32之tar.exe建立, 本機HTTP伺服器扮GitHub版本標籤之資產網址)與假canvas(不載入原生模組)驗證WCanvas之流程、放置與錯誤碼, 不連外網, 全在行程內
 //真實預建檔(全組)與真實載入canvas見api-WCanvas.test.mjs
-//假檔案組之清單版本與假canvas之版本預設皆為釘選之canvas版本(package.json之dependencies.canvas, 見tools/pinned.mjs), 測試內不寫死版本; verOther為「已安裝而與清單不同版」之假版本(E_VERSION之案)
+//假檔案組之清單版本與假canvas之版本預設皆為釘選之canvas版本(package.json之optionalDependencies.canvas, 見tools/pinned.mjs), 測試內不寫死版本; verOther為「已安裝而與清單不同版」之假版本(E_VERSION之案)
 describe(`WCanvas (fake bundle)`, function() {
     this.timeout(180000)
 
@@ -1390,6 +1390,9 @@ describe(`WCanvas (fake bundle)`, function() {
             assert.strict.equal(err && err.code, 'E_CANVAS_MISSING', err && err.message)
             assert.strict.deepStrictEqual(fetched, [])
             assert.strict.deepStrictEqual(hits, [])
+            for (let s of ['--omit=optional', '--ignore-scripts']) { //對應: README〈外部執行檔〉, canvas未裝上之兩種原因與重裝之作法寫於訊息
+                assert.ok(err.message.includes(s), err.message)
+            }
         })
 
     })

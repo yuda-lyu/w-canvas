@@ -32,9 +32,10 @@
 
 ## R-CANVAS-VER-01 預建檔與 canvas 之 JS 同版(三處同步)
 
-- 規則 1: `package.json` 之 `dependencies.canvas`(**確切版本**,非範圍)、`bin/manifest.json` 頂層 `version`、清單內壓縮檔網址之版本標籤 `v<版本>` 三者必須相同(`unit-binManifest` 比對);升 canvas 版本時:改 `package.json` → `node toolg/genBinManifest.mjs`(自動核對 GitHub digest,重算全部成員)→ `npm i` → 改 README〈Core〉與〈外部執行檔〉之版本、壓縮檔網址與檔名、dll 數、檔數、壓縮檔大小(README 案比對清單,未改即紅)與 `sgud/` 現況描述 → 全套測試 → 發布;已安裝之 canvas 版本與清單不同時 `E_VERSION`.
-- 規則 2(2026-12-17 增)測試與夾具不寫死版本事實: 釘選版本、壓縮檔名、檔數、`placed` 之 total 與 skip 數、壓縮檔大小等隨 canvas 版本而變之值,一律取自 `package.json` 之 `dependencies.canvas` 與 `bin/manifest.json`(單一來源 `test/tools/pinned.mjs`:`pinnedVersion`、`manifestOf`、`nameAssetOf`),測試與夾具內不出現具體版本號(假之「不同版」`verOther` 除外,其於 `before` 斷言不等於釘選版本)或檔數,案名不含數字;清單之成員只斷言不變式(見 R-BIN-EXE-01 之測試),不以檔數斷言代之,避免循環驗證.盤點指令: `git grep -n --untracked -E "\b45\b|\b44\b|3\.2\.[0-9]+" -- test`(預期只命中與版本事實無關者:`unit-WCanvas.test.mjs` 之重試等待算式「45 秒」註解);另可由 `bin/manifest.json` 之版本與檔數換算,於 `package.json` 升版後不改測試而全套仍綠為實證.
-- 測試: `test/unit-binManifest.test.mjs`(版本三處同步、已安裝版本、成員不變式、README 與清單一致)、`test/unit-WCanvas.test.mjs`(E_VERSION;假檔案組之版本預設為釘選版本)、`test/api-WCanvas.test.mjs`(真實資產之檔數、壓縮檔名取自清單與釘選版本)、`test/tools/pinned.mjs`(單一來源).
+- 規則 1: `package.json` 之 `optionalDependencies.canvas`(**確切版本**,非範圍)、`bin/manifest.json` 頂層 `version`、清單內壓縮檔網址之版本標籤 `v<版本>` 三者必須相同(`unit-binManifest` 比對);升 canvas 版本時:改 `package.json` → `node toolg/genBinManifest.mjs`(自動核對 GitHub digest,重算全部成員)→ `npm i` → 改 README〈Core〉與〈外部執行檔〉之版本、壓縮檔網址與檔名、dll 數、檔數、壓縮檔大小(README 案比對清單,未改即紅)與 `sgud/` 現況描述 → 全套測試 → 發布;已安裝之 canvas 版本與清單不同時 `E_VERSION`.
+- 規則 2(2026-12-17 增)測試與夾具不寫死版本事實: 釘選版本、壓縮檔名、檔數、`placed` 之 total 與 skip 數、壓縮檔大小等隨 canvas 版本而變之值,一律取自 `package.json` 之 `optionalDependencies.canvas` 與 `bin/manifest.json`(單一來源 `test/tools/pinned.mjs`:`pinnedVersion`、`manifestOf`、`nameAssetOf`),測試與夾具內不出現具體版本號(假之「不同版」`verOther` 除外,其於 `before` 斷言不等於釘選版本)或檔數,案名不含數字;清單之成員只斷言不變式(見 R-BIN-EXE-01 之測試),不以檔數斷言代之,避免循環驗證.盤點指令: `git grep -n --untracked -E "\b45\b|\b44\b|3\.2\.[0-9]+" -- test`(預期只命中與版本事實無關者:`unit-WCanvas.test.mjs` 之重試等待算式「45 秒」註解);另可由 `bin/manifest.json` 之版本與檔數換算,於 `package.json` 升版後不改測試而全套仍綠為實證.
+- 規則 3(2026-12-31 增)`canvas` 只列於 `optionalDependencies`:其安裝腳本(npm 11 以前預設執行,須連 GitHub)失敗時,npm 只略過它而不使整個安裝失敗;用到才以 `E_CANVAS_MISSING` 報錯,訊息寫明兩種原因(`--omit=optional`、安裝腳本失敗)與補上之作法.升版時以 `npm i canvas@<版本> --save-optional --save-exact`,不得移回 `dependencies`.
+- 測試: `test/unit-binManifest.test.mjs`(只列於 `optionalDependencies`、版本三處同步、已安裝版本、成員不變式、README 與清單一致)、`test/unit-WCanvas.test.mjs`(E_VERSION;假檔案組之版本預設為釘選版本)、`test/api-WCanvas.test.mjs`(真實資產之檔數、壓縮檔名取自清單與釘選版本)、`test/tools/pinned.mjs`(單一來源).
 
 ## 變更紀錄
 
