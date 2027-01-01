@@ -1,6 +1,6 @@
 //子行程: 載入指定之WCanvas模組(CHILD_CFG.mod, 絕對路徑; cjs為true時以require載入UMD), 以CHILD_CFG.opt呼叫(另掛onTrace收集事件),
 //成功時以回傳之canvas畫矩形與文字輸出PNG, 以一行 RESULT { ok, events, ... } 回報
-//CHILD_CFG: { mod, cjs, opt, call('ensureBins'時改呼叫WCanvas.ensureBins), waitGo(先輸出READY並等父行程寫入一行再開始), hold(完成後輸出HOLD並持有已載入之canvas, 等stdin關閉才結束), text, draw }
+//CHILD_CFG: { mod, cjs, opt, call('ensureBins'時改呼叫WCanvas.ensureBins), waitGo(先輸出READY並等父行程寫入一行再開始), hold(完成後輸出HOLD並持有已載入之canvas, 等stdin關閉才結束), after({ cwd, env }: 呼叫返回後立即改變工作目錄與環境變數, env之值為null者刪除), text, draw }
 import { pathToFileURL } from 'url'
 import { createRequire } from 'module'
 
@@ -27,8 +27,21 @@ if (cfg.waitGo) {
 
 let events = []
 let opt = { ...(cfg.opt || {}), onTrace: (e) => events.push(e) }
-let r = await (cfg.call === 'ensureBins' ? mod.ensureBins(opt) : mod(opt))
-    .then((C) => ({ ok: true, C }), (err) => ({ ok: false, err }))
+let p = cfg.call === 'ensureBins' ? mod.ensureBins(opt) : mod(opt)
+if (cfg.after) { //呼叫已返回而其Promise未定: 立即改變工作目錄與環境變數
+    if (cfg.after.cwd) {
+        process.chdir(cfg.after.cwd)
+    }
+    for (let [k, v] of Object.entries(cfg.after.env || {})) {
+        if (v === null) {
+            delete process.env[k]
+        }
+        else {
+            process.env[k] = v
+        }
+    }
+}
+let r = await p.then((C) => ({ ok: true, C }), (err) => ({ ok: false, err }))
 
 let res = { ok: r.ok, pid: process.pid, cwd: process.cwd(), events }
 if (r.ok && cfg.call === 'ensureBins') {

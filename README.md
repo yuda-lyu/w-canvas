@@ -137,17 +137,23 @@ fs.writeFileSync('./demo.png', canvas.toBuffer('image/png'))
 - 支援平台:本版只支援 `win32-x64`,須為 Windows 10 1803 或 Windows Server 2019 以上(下載後以系統內建之 `tar.exe` 解壓)。其他平台若 `canvas` 自身之 `build/Release/canvas.node` 已存在(例如自行編譯),`WCanvas()` 直接載入它(不下載、不放置);否則 reject `E_PLATFORM`。
 - 版本綁定:預建檔須與 `canvas` 之 JavaScript 同版,本套件之 `optionalDependencies` 釘選 `canvas` 之確切版本(目前 `3.2.5`),升版時 `canvas`、`bin/manifest.json` 一起改。已安裝之 `canvas` 版本與清單不同(例如專案以 `overrides` 強制其他版本)時 reject `E_VERSION`。
 - Windows 換版注意:`canvas.node` 與其 dll 被行程載入後無法覆蓋。本套件換版(清單內容不同)後,須先結束所有已載入舊版 `canvas` 之行程(node 服務、pm2、排程等)再呼叫,否則 reject `E_BIN_LOCKED`,訊息寫明被占用之檔(組內相對路徑)與處置,目標檔之絕對路徑在 `err.target`;已載入之行程不受影響。
-- 路徑長度:放置與載入不受 260 字元之限制。快取資料夾之絕對路徑請在 210 字元以內:過長時系統無法以其下之資料夾作為解壓程式之工作目錄,首次取得會失敗(可能以未處理之例外結束行程)。本套件不處理作業系統之長路徑設定,請以 `W_BIN_CACHE` 或 `cacheDir` 改用較短之位置。
+- 路徑長度:放置與載入不受 260 字元之限制。快取資料夾之絕對路徑請在 210 字元以內:過長時系統無法以其下之資料夾作為解壓程式之工作目錄,首次取得會失敗。本套件不處理作業系統之長路徑設定,請以 `W_BIN_CACHE` 或 `cacheDir` 改用較短之位置。
 - 放置失敗時刪除本次之暫存檔(`<檔名>.<行程編號>-<亂數>.tmp`);刪不掉者不改變所回報之錯誤,`onTrace` 另收到 `canvas-temp-kept`。行程中途被結束所留下之暫存檔,於下次呼叫時清除(只清所屬行程已不存在者)。
 - 錯誤皆為帶 `code` 之 Error:`E_PLATFORM`、`E_CANVAS_MISSING`(找不到 `canvas` 套件,原因與補上之作法見上)、`E_VERSION`、`E_BIN_LOCKED`(目標檔被占用或唯讀而無法覆蓋)、`E_COPY`(因其他原因無法放置:資料夾建不出來、快取之來源檔讀不到、寫入或讀回失敗;原因在訊息,系統之錯誤碼在 `err.cause.code`,來源檔讀不到時其路徑在 `err.source`)、`E_HASH_MISMATCH`(放置之檔與清單不符)、`E_CANVAS_LOAD`(放置後載入 `canvas` 失敗),以及取得預建檔時之 `E_OFFLINE_MISSING`、`E_HASH_MISMATCH`、`E_SIZE_MISMATCH`、`E_EXTRACT`、`E_MANIFEST`、`E_ARG`、`E_NETWORK`、`E_HTTP`、`E_TIMEOUT` 等。
 - `opt`(`WCanvas(opt)` 與 `WCanvas.ensureBins(opt)`):`undefined`、`null` 視為未給;給了須為一般物件,字串、數字、陣列(含原型被改者)、函數、類別實例、`Map` 等非一般物件或不可讀者 reject `E_ARG`(訊息 `invalid opt: must be a readable object`),先於任何下載。
-- 其他選項(皆為 `WCanvas(opt)`):`cacheDir`、`mirror`、`offline`、`fetch`、`onProgress`、`onTrace`、`maxAttempts`、`retryDelayMs`、`stallMs`、`totalMs`(轉給 wsemi 之 `fsEnsureBins`,其中 `fetch` 須回傳本體為 WHATWG `ReadableStream` 之 `Response`〔Node 內建之 `fetch` 即是;本體為 Node 之 `Readable` 者 reject `E_ARG`〕,給了而非函數亦 reject `E_ARG`;`cacheDir` 未給〔`undefined`、`null`〕時走環境變數 `W_BIN_CACHE`,再無則預設位置〔套件根之 `bin-cache/`〕,`''`、純空白、非字串、含 NUL 字元等無效值 reject `E_ARG`,`WCanvas()` 與 `WCanvas.ensureBins()` 相同;`cacheDir`、`mirror`、`offline`、`fetch` 之檢查先於平台判定與尋找 `canvas` 套件),`debug`、`funLog`(非預期之 `platform`、`arch`、`onProgress`、`onTrace`、`stallMs`、`totalMs` 改用預設,`debug: true` 時警告,`funLog` 以 `(msg, { fn, reason, key })` 呼叫),詳見 [docs](https://yuda-lyu.github.io/w-canvas/global.html)。
+- 其他選項(皆為 `WCanvas(opt)`):`cacheDir`、`mirror`、`offline`、`fetch`、`onProgress`、`onTrace`、`maxAttempts`、`retryDelayMs`、`stallMs`、`totalMs`(轉給 wsemi 之 `fsEnsureBins`,其中 `fetch` 須回傳本體為 WHATWG `ReadableStream` 之 `Response`〔Node 內建之 `fetch` 即是;有本體而非此型別者,如 Node 之 `Readable`,reject `E_ARG`;`body` 為 `null` 者視為內容為空,與清單之大小不符而 reject `E_SIZE_MISMATCH`〕,給了而非函數亦 reject `E_ARG`;`cacheDir` 未給〔`undefined`、`null`〕時走環境變數 `W_BIN_CACHE`,再無則預設位置〔套件根之 `bin-cache/`〕,`''`、純空白、非字串、含 NUL 字元等無效值 reject `E_ARG`,`WCanvas()` 與 `WCanvas.ensureBins()` 相同;`cacheDir`、`mirror`、`offline`、`fetch` 之檢查先於平台判定與尋找 `canvas` 套件),`debug`、`funLog`(非預期之 `platform`、`arch`、`onProgress`、`onTrace`、`maxAttempts`、`retryDelayMs`、`stallMs`、`totalMs` 改用預設,`debug: true` 時警告,`funLog` 以 `(msg, { fn, reason, key })` 呼叫),詳見 [docs](https://yuda-lyu.github.io/w-canvas/global.html)。
+- 設定於呼叫當下取定(`WCanvas(opt)` 與 `WCanvas.ensureBins(opt)` 相同):相對之 `cacheDir`、`mirror`、`W_BIN_CACHE`、`W_BIN_MIRROR` 以呼叫當下之工作目錄為準,環境變數亦取呼叫當下之值;呼叫之後才以 `process.chdir()` 切換工作目錄或改變環境變數者,不影響該次呼叫。
 - `WCanvas.ensureBins(opt)` 另收 `env`(環境變數之來源物件,用以取代 `process.env` 之 `W_BIN_CACHE`、`W_BIN_MIRROR`、`W_BIN_OFFLINE`;`null`、字串、數字等非物件者 reject `E_ARG`)。
   - `env` 之各值須為字串(同 `process.env`),布林、數字等非字串者視為未設定:要離線請給 `W_BIN_OFFLINE: '1'` 或 `'true'`,或改用 `opt.offline: true`。
   - `env` 亦供讀取 `SystemRoot`(系統內建 `tar.exe` 之位置)、`COMPUTERNAME` 與 `HOSTNAME`(跨行程鎖所記之主機名)。只改 `W_BIN_*` 者宜給 `{ ...process.env, W_BIN_CACHE: '<資料夾>' }`。
 - 同一行程內同時多次呼叫 `WCanvas()` 時,對同一 `canvas` 套件只放置一次,其餘呼叫等候並得同一結果(`onTrace` 收到 `canvas-place-join`)。該次失敗而等候者之快取資料夾與其不同時,等候者以自己之快取資料夾再試一次。是否為同一資料夾依實際位置判斷(連結依其所指處,Windows 不分大小寫)。
 
 ## Breaking changes
+
+晚於 1.0.73:
+
+- `WCanvas(opt)` 之設定改於呼叫當下取定,與 `WCanvas.ensureBins(opt)` 相同。原於呼叫返回之後才讀取工作目錄與環境變數(`W_BIN_CACHE`、`W_BIN_MIRROR`、`W_BIN_OFFLINE`):呼叫後立即切換工作目錄或改變環境變數者,會改用改變後之位置,或在離線設定被移除後連網。使用端不需修改;刻意於呼叫之後才設環境變數者,改為先設好再呼叫。
+- 放置時讀不到剛寫入之暫存檔之大小者(例如被防護軟體移走),改為 reject `E_COPY`(`err.cause.code` 為系統之錯誤碼),原為 `E_HASH_MISMATCH`(`actual.size` 為 `null`)。以 `E_HASH_MISMATCH` 判斷清單與檔案不符者不需修改;要處理這種情形者改看 `E_COPY`。讀得到而內容不符者仍為 `E_HASH_MISMATCH`。
 
 晚於 1.0.72:
 

@@ -20,7 +20,7 @@ let isOpt = (opt) => {
 
 
 /**
- * opt之判定(WCanvas與WCanvas.ensureBins兩個入口共用, 判定只寫這一處)
+ * WCanvas之opt之判定(WCanvas.ensureBins之opt由wsemi之fsEnsureBins之callerOpt判定, 兩者之結果相同)
  *
  * 本套件之入口轉傳之鍵含wsemi之fsEnsureBins之嚴格鍵(cacheDir、mirror、offline、fetch等, 給了而無效即E_ARG)，屬「有嚴格鍵」之入口：
  * opt給了(非undefined、null)而非一般物件(原型為Object.prototype或null, 且不是陣列)或不可讀者拒收，不靜默視為{}，先於任何讀取、下載與通知(輸入參數之檢測機制V4、V8)
@@ -35,5 +35,4 @@ let checkOpt = (opt) => {
 }
 
 
-export { errOpt }
 export default checkOpt

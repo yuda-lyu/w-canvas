@@ -631,7 +631,8 @@ describe(`WCanvas (fake bundle)`, function() {
             //a/3、b/1、D1: debug、funLog轉交取得之步驟, 其檢測之鍵(stallMs、totalMs)給了而無效者亦警告; 同一無效值只警告一次(本函數已警告而不轉傳之鍵不再由取得之步驟警告)
             it(`should pass debug and funLog on so that the invalid keys checked by fsEnsureBins are warned about too, once for each key`, async function() {
                 let t = await setup('debugFwd')
-                let invalid = { arch: 5, onProgress: 'x', stallMs: 'bad', totalMs: -1 }
+                let fwdBad = { maxAttempts: 'bad', retryDelayMs: -1, stallMs: 'bad', totalMs: -1 } //由fsEnsureBins檢測而無效時用其預設之四鍵
+                let invalid = { arch: 5, onProgress: 'x', ...fwdBad }
                 let keysOf = (ms) => ms.map((m) => /opt\.(\w+)/.exec(m)[1]).sort()
 
                 //debug: true且funLog為函數: 全部交funLog
@@ -640,19 +641,20 @@ describe(`WCanvas (fake bundle)`, function() {
                     let C = await t.call({ ...invalid, debug: true, funLog: (m) => logs.push(m) })
                     assert.strict.equal(C.stub, true) //無效者用預設, 結果不變
                 })
-                assert.strict.deepStrictEqual(keysOf(logs), ['arch', 'onProgress', 'stallMs', 'totalMs'])
+                assert.strict.deepStrictEqual(keysOf(logs), ['arch', 'maxAttempts', 'onProgress', 'retryDelayMs', 'stallMs', 'totalMs'])
                 assert.strict.deepStrictEqual(warns, [])
 
                 //與WCanvas.ensureBins直接給同一無效值所得之警告相同
                 getOptReader.resetWarned()
                 let logsE = []
-                await t.W.ensureBins({ cacheDir: t.base.cacheDir, mirror: '', offline: false, stallMs: 'bad', totalMs: -1, debug: true, funLog: (m) => logsE.push(m) })
-                assert.strict.deepStrictEqual(logsE, logs.filter((m) => /stallMs|totalMs/.test(m)))
+                await t.W.ensureBins({ cacheDir: t.base.cacheDir, mirror: '', offline: false, ...fwdBad, debug: true, funLog: (m) => logsE.push(m) })
+                assert.strict.equal(logsE.length, 4)
+                assert.strict.deepStrictEqual(logsE, logs.filter((m) => /maxAttempts|retryDelayMs|stallMs|totalMs/.test(m)))
 
                 //funLog非函數: 視為未給, 皆由console.warn輸出(funLog本身只由本函數警告一次)
                 getOptReader.resetWarned()
                 let warns2 = await withWarns(() => t.call({ ...invalid, debug: true, funLog: 'x' }))
-                assert.strict.deepStrictEqual(keysOf(warns2), ['arch', 'funLog', 'onProgress', 'stallMs', 'totalMs'])
+                assert.strict.deepStrictEqual(keysOf(warns2), ['arch', 'funLog', 'maxAttempts', 'onProgress', 'retryDelayMs', 'stallMs', 'totalMs'])
 
                 //debug非恰為true: 不警告
                 getOptReader.resetWarned()
@@ -1090,6 +1092,24 @@ describe(`WCanvas (fake bundle)`, function() {
                 }
                 assert.strict.deepStrictEqual(fs.readdirSync(fdCwd), [])
                 noEffects(t, 'blank cacheDir')
+            })
+
+            //opt.fetch回傳之本體(body): null視為空內容(大小與清單不符), 非WHATWG ReadableStream者(Node之Readable)才是引數錯誤; 兩入口皆同
+            it(`should report E_SIZE_MISMATCH for a fetch whose response has a null body, and E_ARG for a body that is not a ReadableStream, in both entries`, async function() {
+                let t = await setup('fetchBody')
+                let rows = [
+                    [() => new Response(null, { status: 200 }), 'E_SIZE_MISMATCH'],
+                    [() => ({ ok: true, status: 200, headers: new Headers(), body: Readable.from([fb.tgz]) }), 'E_ARG'],
+                ]
+                for (let [fet, code] of rows) {
+                    let o = { ...t.base, maxAttempts: 1, fetch: async() => fet() }
+                    let { platform, arch, ...oe } = o // eslint-disable-line no-unused-vars
+                    for (let call of [() => t.W(o), () => t.W.ensureBins(oe)]) {
+                        let err = await catchErr(call)
+                        assert.strict.equal(err && err.code, code, err && err.message)
+                    }
+                }
+                assert.strict.equal(fs.existsSync(t.pkg.fdRelease), false)
             })
 
             //cacheDir之讀取: 存取器以原opt為this且只讀一次(兩入口), 含空白而非純空白之路徑原樣使用; 讀取拋錯者E_ARG(不含原錯誤)
@@ -2061,6 +2081,11 @@ describe(`WCanvas (fake bundle)`, function() {
             assert.strict.equal(err && err.code, 'E_HASH_MISMATCH', err && err.message)
             assert.strict.equal(fs.readFileSync(fpDll, 'utf8'), 'old-content')
             assert.strict.equal(fs.readdirSync(m.fdRelease).some((n) => n.endsWith('.tmp')), false)
+
+            //大小不同者亦同, 實得之大小在actual.size
+            fs.writeFileSync(bad[1].from, 'short')
+            let err2 = await catchErr(() => placeBins(bad, m.fdTar))
+            assert.strict.deepStrictEqual([err2 && err2.code, err2.actual], ['E_HASH_MISMATCH', { sha256: sha256Of(Buffer.from('short')), size: 5 }])
         })
 
         //更名被拒(目標已被他程序載入, 或他程序剛放妥)時: 目標此時已是期望內容(多程序同時首次呼叫)視為成功, 不誤報E_BIN_LOCKED
@@ -2683,6 +2708,21 @@ describe(`WCanvas (fake bundle)`, function() {
                     })
                 })
             }
+            for (let code of ['EIO', 'EPERM', 'EBUSY', 'ENOENT']) { //暫存檔之大小讀不到者不是內容不符(E_HASH_MISMATCH)
+                rows.push({
+                    step: 'temp',
+                    code,
+                    want: 'E_COPY',
+                    stubs: () => ({
+                        lstat: (orig) => async(fp, ...rest) => {
+                            if (isTmp(fp)) {
+                                throw errOf(code)
+                            }
+                            return orig(fp, ...rest)
+                        }
+                    })
+                })
+            }
             for (let code of ['EPERM', 'EBUSY', 'EACCES']) {
                 rows.push({
                     step: 'locked',
@@ -2726,7 +2766,7 @@ describe(`WCanvas (fake bundle)`, function() {
                 assert.strict.equal(fs.readFileSync(m.fpDll, 'utf8'), 'old-version', title) //目標不被改
                 assert.strict.deepStrictEqual(fs.readdirSync(m.fdRelease).filter(isTmp), [], title)
             }
-            assert.strict.equal(rows.length, 20)
+            assert.strict.equal(rows.length, 24)
         })
 
         //同一對照表之實際情形(不以替身): 來源不存在、來源為資料夾、目標位置為資料夾
@@ -3086,6 +3126,48 @@ describe(`WCanvas (fake bundle)`, function() {
                 await placeBins(m.files, m.fdTar)
                 assert.strict.deepStrictEqual(tmpsOf(m.fdRelease), left)
             }
+        })
+
+        //leaveTemp, 使m之放置失敗且清不掉其暫存檔, 回傳留下之檔名
+        let leaveTemp = async(m) => {
+            await withStubs({
+                rename: () => async() => {
+                    throw errOf('EBUSY')
+                },
+                rm: () => async() => {
+                    throw errOf('EPERM')
+                },
+            }, () => catchErr(() => placeBins(m.files, m.fdTar, { attempts: 1 })))
+            let left = tmpsOf(m.fdRelease)
+            assert.strict.equal(left.length, 1)
+            return left[0]
+        }
+
+        //殘留之記錄只在該檔仍在時有效: 已由他人清掉者, 於下一次執行列出資料夾時移除其記錄, 其後同名之檔視為本行程進行中者, 不動
+        it(`should forget a leftover temp file once it is found gone, so that a later file of the same name is not taken for it`, async function() {
+            let m = await mkOld('keptGone')
+            let fp = path.join(m.fdRelease, await leaveTemp(m))
+            fs.rmSync(fp)
+            await placeBins(m.files, m.fdTar)
+            fs.writeFileSync(fp, 'x')
+            await placeBins(m.files, m.fdTar)
+            assert.strict.deepStrictEqual(tmpsOf(m.fdRelease), [path.basename(fp)])
+        })
+
+        //列不出資料夾者無從得知該檔是否仍在, 對別的資料夾之執行亦與其無關: 記錄照留, 之後列得出時仍清掉
+        it(`should keep the record of a leftover temp file when its folder cannot be listed or another folder is being placed`, async function() {
+            let m = await mkOld('keptStay')
+            let other = await mkOld('keptOther')
+            let name = await leaveTemp(m)
+            await withStubs({
+                readdir: () => async() => {
+                    throw errOf('EACCES')
+                }
+            }, () => placeBins(m.files, m.fdTar))
+            await placeBins(other.files, other.fdTar)
+            assert.strict.deepStrictEqual(tmpsOf(m.fdRelease), [name])
+            await placeBins(m.files, m.fdTar)
+            assert.strict.deepStrictEqual(tmpsOf(m.fdRelease), [])
         })
 
         //清理失敗之錯誤無合格之碼時, 事件之code為null; 未失敗或清得掉者不送此事件

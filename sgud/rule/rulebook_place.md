@@ -17,7 +17,7 @@
      | 建立資料夾(`mkdir`) | 任何碼(含 `EPERM`、`EACCES`、`EBUSY`) | `E_COPY` | its folder could not be created |
      | 複製(`copyFile`),來源讀不到(失敗後開啟來源並讀 1 位元組仍失敗;含不存在、為資料夾) | 任何碼 | `E_COPY`,附 `source` | the verified file in the cache could not be read |
      | 複製(`copyFile`),來源讀得到 | 任何碼 | `E_COPY` | it could not be written into the canvas package folder |
-     | 讀回暫存檔 | 任何碼 | `E_COPY` | the file just written … could not be read back |
+     | 讀回暫存檔(取大小或計算雜湊) | 任何碼 | `E_COPY` | the file just written … could not be read back |
      | 核對暫存檔 | 內容不符 | `E_HASH_MISMATCH`,附 `source` | the source changed after it was verified |
      | 更名(`rename`) | `EPERM`、`EBUSY`、`EACCES`(重試後)且目標為既有之非資料夾 | `E_BIN_LOCKED` | in use or protected |
      | 更名(`rename`) | 其餘(其他碼、目標不存在、目標為資料夾) | `E_COPY` | the file just written could not be moved into place |
@@ -28,8 +28,9 @@
   4. 放置順序: dll 先、`.node` 最後(中途失敗不留下有 canvas.node 而缺 dll 之狀態).
   5. 同行程內同一 canvas 資料夾之併發呼叫共用同一次放置(`src/WCanvas.mjs` 之 `placeShared`、`inflight`),同時至多一個在進行;加入者送固定事件 `canvas-place-join`(無其他欄位)並得同一結果.加入之放置失敗時:來源(組資料夾)相同者得同一錯誤,不同者以自己之來源再試一次(期間已有另一個在進行則先加入該次);來源是否相同以 `srcKeyOf` 比對實際位置(wsemi `fsRealPath`,取不到者為 `path.resolve`;Windows 不分大小寫,同其他自有套件之鎖鍵),只在失敗時計算;跨行程靠暫存檔 + 原子更名 + 第 3 點之「已相符視為成功」.
   6. 不動 build/Release 內清單以外之檔(第 7 點之暫存檔除外).
-  7. 暫存檔之清理: 名稱固定為 `<目標檔名>.<pid>-<8 位十六進位小寫>.tmp`(`reTemp`).失敗後刪不掉者**不改變主要結果**,送固定事件 `canvas-temp-kept`(只有 `code`,取自 `getDiagBriefErr` 之允許集合,無則 `null`;不含路徑),並記於本行程之 `kept`.每次執行開始時掃目標資料夾一次,只刪同時符合下列者:名稱合上列樣式且其目標檔名在清單內、為一般檔案、為 `kept` 所記或其 pid 已不存在(wsemi `isPidAlive`).所屬行程仍在者可能正在寫入,不動;掃描與刪除之失敗不影響放置.
+  7. 暫存檔之清理: 名稱固定為 `<目標檔名>.<pid>-<8 位十六進位小寫>.tmp`(`reTemp`).失敗後刪不掉者**不改變主要結果**,送固定事件 `canvas-temp-kept`(只有 `code`,取自 `getDiagBriefErr` 之允許集合,無則 `null`;不含路徑),並記於本行程之 `kept`.每次執行開始時掃目標資料夾一次,只刪同時符合下列者:名稱合上列樣式且其目標檔名在清單內、為一般檔案、為 `kept` 所記或其 pid 已不存在(wsemi `isPidAlive`).所屬行程仍在者可能正在寫入,不動;掃描與刪除之失敗不影響放置.列得出該資料夾時,`kept` 內屬該資料夾而已不在列表者一併移除(2027-01-01;已由他人清掉,留著則其後同名之檔會被當成殘留而刪除);列不出者無從得知,不動.
   8. 路徑長度: 暫存檔名**維持**上列可辨識之形式而不縮短.依據(2026-12-29 實測,作業系統未啟用長路徑):目標 626 字元(暫存檔更長)之複製、更名、雜湊皆成功,`canvas.node` 於 312 字元之路徑可載入,故較長之暫存檔名不會使放置失敗;清單最短之檔名僅 9 字元,縮至其內即無法辨識是否為本套件所建,第 7 點之清理會有誤刪之虞.快取解壓之長度限制屬 wsemi(工作目錄逾 258 字元時解壓程式無法啟動),README 載明快取資料夾以 210 字元以內為限.
 - 已知限制: ①換版(清單內容不同)時,舊版 canvas.node 若仍被他行程載入則 `E_BIN_LOCKED`,須先結束之(README 已寫);②行程於複製中途被殺所遺留之暫存檔於下次呼叫時清除,但其 pid 已被另一行程沿用者留待該行程結束後;同一 `canvas` 資料夾由多台主機共用(網路磁碟)時,他主機之 pid 於本機查無,其進行中之暫存檔可能被清掉而使該次放置得 `E_COPY`,重試即可;③本套件不負責還原被覆蓋之自行編譯 canvas.node(win32-x64 下一律以官方預建檔為準).
+- 讀不到大小或識別之處置(2027-01-01;盤點:Grep `statOf\(|lstat\(` 於 `placeBins.mjs`):暫存檔步驟直接 `lstat`,讀不到即 `E_COPY`,不得當成內容不符;`statOf`(讀不到回 `null`)只用於兩處讀不到即有明確處置者——`inspect` 之再次核對(不記為已驗證)、更名失敗後判斷目標是否存在(不存在即 `E_COPY`).
 - 盤點指令: ①Grep `src/` 搜 `writeFile|copyFile|rename\(|\.rm\(` 確認只有 `placeBins.mjs` 寫入或刪除 canvas 資料夾內之檔(`copyFile`、`rename(` 各 1 處,`.rm(` 2 處:`removeTemp`、`sweepTemps`);②Grep `src/` 搜 `memo\.set` 應只有 `inspect` 內 1 處(記錄前必經核對);③Grep `src/` 搜 `E_BIN_LOCKED'` 應只有 `placeBins.mjs` 1 處,其條件含 `step === 'rename'`.
-- 測試: `test/unit-WCanvas.test.mjs`(放置、修補、暫存檔更名、E_HASH_MISMATCH、已相符視為成功、E_BIN_LOCKED〔唯讀檔模擬〕、重試、E_COPY、行程內共用、3b 對照表〔替身 20 列,另有不用替身之來源不存在、來源為資料夾、目標為資料夾〕、就位後核對與修復、就位後讀不到之重試、記憶之刪除、暫存檔刪不掉之事件與下次清理、他行程遺留者之清理與不動者、來源不同之併發各自再試、同一來源之不同寫法〔大小寫、連結〕視為相同、計算雜湊期間識別改變者不記錄、長路徑、`attempts`／`delayMs` 之範圍與預設、`null` opt、各鍵只讀一次、debug 警告),`test/api-WCanvas.test.mjs`(真實預建檔之全組:首次、第二次、build/Release 竄改修補、3 行程同時首次 ×3 輪、真實載入中 canvas.node 之 E_BIN_LOCKED 與結束後可覆蓋).
+- 測試: `test/unit-WCanvas.test.mjs`(放置、修補、暫存檔更名、E_HASH_MISMATCH、已相符視為成功、E_BIN_LOCKED〔唯讀檔模擬〕、重試、E_COPY、行程內共用、3b 對照表〔替身 24 列,另有不用替身之來源不存在、來源為資料夾、目標為資料夾〕、就位後核對與修復、就位後讀不到之重試、記憶之刪除、暫存檔刪不掉之事件與下次清理、他行程遺留者之清理與不動者、來源不同之併發各自再試、同一來源之不同寫法〔大小寫、連結〕視為相同、計算雜湊期間識別改變者不記錄、長路徑、`attempts`／`delayMs` 之範圍與預設、`null` opt、各鍵只讀一次、debug 警告),`test/api-WCanvas.test.mjs`(真實預建檔之全組:首次、第二次、build/Release 竄改修補、3 行程同時首次 ×3 輪、真實載入中 canvas.node 之 E_BIN_LOCKED 與結束後可覆蓋).

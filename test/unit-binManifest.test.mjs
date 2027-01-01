@@ -283,7 +283,8 @@ describe(`no self-written download in src/ (D1, E2)`, function() {
     //單一擁有者(R-BIN-EXE-01): opt之檢測與取鍵(含不採用之鍵)只在wsemi之fsEnsureBins之callerOpt一處, ensureBins.mjs不自寫展開、刪鍵與無效輸入之處置; 錯誤之cause與詳情經wsemi之getDiagBriefErr、getErrorMessage, 不另有自寫之errCause
     it(`should leave the checks and the key reading of the opt of ensureBins to the callerOpt of fsEnsureBins, and the error words to wsemi (no own forwarding nor errCause)`, function() {
         let c = fs.readFileSync(path.join('./src', 'ensureBins.mjs'), 'utf8')
-        assert.strict.equal(/fsEnsureBins\('bin\/manifest\.json', \{ pkgRoot, \.\.\.readCacheDir\(opt\), callerOpt: opt \}\)/.test(c), true, 'ensureBins.mjs must hand the opt as is to callerOpt, with only cacheDir read beforehand')
+        assert.strict.equal(/fsEnsureBins\('bin\/manifest\.json', \{ pkgRoot, callerOpt: opt \}\)/.test(c), true, 'ensureBins.mjs must hand the opt as is to callerOpt, reading none of its keys beforehand')
+        assert.strict.equal(fs.existsSync('./src/readCacheDir.mjs'), false, 'fsEnsureBins of wsemi rejects a cacheDir of only white space by itself')
         for (let k of ['getOptReader', 'Reflect', 'getOwnPropertyDescriptor', 'defineProperty', 'forwardOpt', 'notForwarded', 'checkOpt', 'floatingManifestUrl:']) {
             assert.strict.equal(c.replace(/\/\*[\s\S]*?\*\//g, '').includes(k), false, `ensureBins.mjs must not contain ${k} outside its documentation`)
         }
@@ -293,9 +294,9 @@ describe(`no self-written download in src/ (D1, E2)`, function() {
             assert.strict.equal(/errCause/.test(s), false, `${fp} must not import errCause`)
         }
 
-        //讀取器之站點(各檔恰一處): WCanvas之readOpt、placeBins之opt、readCacheDir(只讀cacheDir); opt本身之判定只在checkOpt
+        //讀取器之站點(各檔恰一處): WCanvas之readOpt、placeBins之opt; opt本身之判定只在checkOpt
         let sites = (re) => Object.fromEntries(fps.map((fp) => [path.basename(fp), (fs.readFileSync(fp, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').match(re) || []).length]).filter(([, n]) => n > 0))
-        assert.strict.deepStrictEqual(sites(/getOptReader\(/g), { 'WCanvas.mjs': 1, 'placeBins.mjs': 1, 'readCacheDir.mjs': 1 })
+        assert.strict.deepStrictEqual(sites(/getOptReader\(/g), { 'WCanvas.mjs': 1, 'placeBins.mjs': 1 })
         assert.strict.deepStrictEqual(sites(/isPlainObj\(/g), { 'checkOpt.mjs': 1 })
 
         let cw = fs.readFileSync(path.join('./src', 'WCanvas.mjs'), 'utf8')

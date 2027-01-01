@@ -170,6 +170,7 @@ let removeTemp = async (tmp, trace) => {
 
 //sweepTemps, 清掉以前留下之暫存檔: 只限目標檔所在資料夾內, 檔名為「清單之檔名加本套件之暫存檔後綴」之一般檔案, 且為本行程記為殘留者或其行程已不存在者
 //仍在執行之行程所有者可能正在寫入, 不動; 列不出資料夾(尚未建立等)或刪不掉者不影響放置
+//列出者另移除kept內屬該資料夾而已不在列表者(由他人清掉): 留著則其後同名之檔會被當成殘留; 列不出者無從得知, 不動
 let sweepTemps = async (files, dirTarget) => {
     let names = new Map()
     for (let f of files) {
@@ -178,7 +179,16 @@ let sweepTemps = async (files, dirTarget) => {
         names.set(fd, (names.get(fd) || new Set()).add(path.basename(to)))
     }
     for (let [fd, ns] of names) {
-        let ents = await fs.promises.readdir(fd, { withFileTypes: true }).catch(() => [])
+        let ents = await fs.promises.readdir(fd, { withFileTypes: true }).catch(() => null)
+        if (ents === null) {
+            continue
+        }
+        let has = new Set(ents.map((ent) => ent.name))
+        for (let fp of [...kept]) {
+            if (path.dirname(fp) === fd && !has.has(path.basename(fp))) {
+                kept.delete(fp)
+            }
+        }
         for (let ent of ents) {
             let m = reTemp.exec(ent.name)
             if (m === null || !ns.has(m[1]) || !ent.isFile()) {
@@ -240,11 +250,11 @@ let placeOne = async (f, dirTarget, attempts, delayMs, trace) => {
         step = 'copy'
         await fs.promises.copyFile(f.from, tmp, fs.constants.COPYFILE_EXCL)
         step = 'temp'
-        let st = await statOf(tmp)
+        let st = await fs.promises.lstat(tmp, { bigint: true }) //讀不到大小者不是內容不符: 拋錯而以E_COPY(步驟temp)回報原錯誤碼
         let h = await hashOf(tmp)
-        if (st === null || st.size !== BigInt(f.size) || h !== f.sha256) {
+        if (st.size !== BigInt(f.size) || h !== f.sha256) {
             //訊息只寫組內相對路徑(輸入參數之檢測機制V20: 不帶來源路徑、sha256與大小); 來源路徑、期望值與實得值在結構欄位
-            throw genErr('E_HASH_MISMATCH', `w-canvas: the copy of ${f.path} does not match the manifest (the source changed after it was verified)`, { step: 'place', file: f.path, source: f.from, expected: { sha256: f.sha256, size: f.size }, actual: { sha256: h, size: st === null ? null : Number(st.size) } })
+            throw genErr('E_HASH_MISMATCH', `w-canvas: the copy of ${f.path} does not match the manifest (the source changed after it was verified)`, { step: 'place', file: f.path, source: f.from, expected: { sha256: f.sha256, size: f.size }, actual: { sha256: h, size: Number(st.size) } })
         }
         step = 'rename'
         await retryBusy(() => fs.promises.rename(tmp, to), attempts, delayMs)
