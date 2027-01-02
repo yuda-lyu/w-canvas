@@ -10,7 +10,9 @@ import chkPath from 'wsemi/src/chkPath.mjs'
 import genErr from 'wsemi/src/genErr.mjs'
 import fsIsFile from 'wsemi/src/fsIsFile.mjs'
 import fsReadJson from 'wsemi/src/fsReadJson.mjs'
+import fsGetAbsPath from 'wsemi/src/fsGetAbsPath.mjs'
 import fsRealPath from 'wsemi/src/fsRealPath.mjs'
+import foldFileName from 'wsemi/src/foldFileName.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import getTrace from 'wsemi/src/getTrace.mjs'
 import getDiagBriefErr from 'wsemi/src/getDiagBriefErr.mjs'
@@ -18,7 +20,6 @@ import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
 import ensureBins from './ensureBins.mjs'
 import placeBins from './placeBins.mjs'
 import checkOpt from './checkOpt.mjs'
-import toAbsPath from './toAbsPath.mjs'
 
 
 //keysFwd, 轉傳給wsemi之fsEnsureBins之opt鍵(白名單; 其餘鍵忽略, floatingManifestUrl與pkgRoot等會改變信任錨或套件根者不轉傳), 轉傳之鍵由其檢測(型別不符為E_ARG, 不靜默改用預設: 例如offline給了字串而被忽略會使離線部署誤連網; fetch為安全相關之注入點, 給了而非函數亦由其拒收)
@@ -39,10 +40,10 @@ let nameBundle = 'canvas'
 let inflight = new Map()
 
 
-//fixCacheDir、fixMirror, 相對之快取資料夾與鏡像資料夾於呼叫當下轉絕對路徑(規則帳本R-CANVAS-API-01之6d): 正式取得在checkStrict之等待之後, 其間切換工作目錄者不得改到他處
+//fixCacheDir、fixMirror, 相對之快取資料夾與鏡像資料夾於呼叫當下以wsemi fsGetAbsPath轉絕對路徑(規則帳本R-CANVAS-API-01之6d): 正式取得在checkStrict之等待之後, 其間切換工作目錄者不得改到他處
 //  不合檢測者(非字串、純空白、含NUL; cacheDir另含Windows不允許之名稱與孤立代理碼元)原樣交回, 由fsEnsureBins拒收: 先轉則含孤立代理碼元之段與..相消即看不出而被放行
 //  mirror為網址者原樣交回(去首尾空白後判定: 網址之前帶空白者由fsEnsureBins拒收, 不當成資料夾)
-let fixDir = (v, optChk) => (chkPath(v, 'value', optChk) !== '' || v.trim() === '' ? v : toAbsPath(v))
+let fixDir = (v, optChk) => (chkPath(v, 'value', optChk) !== '' || v.trim() === '' ? v : fsGetAbsPath(v))
 let fixCacheDir = (v) => fixDir(v, { winName: true, wellFormed: true })
 let reUrl = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//
 let fixMirror = (v) => (isstr(v) && reUrl.test(v.trim()) ? v : fixDir(v))
@@ -196,11 +197,11 @@ let loadCanvas = async (cv, trace) => {
 }
 
 
-//srcKeyOf, 來源(組資料夾)之比對鍵: 實際位置(解開連結; 取不到者為絕對路徑), Windows不分大小寫
+//srcKeyOf, 來源(組資料夾)之比對鍵: 實際位置(解開連結; 取不到者為絕對路徑), Windows不分大小寫(wsemi foldFileName逐字元折疊: 整串轉小寫時, 字尾之希臘字母Σ得到另一字元而與其小寫不同)
 let srcKeyOf = (src) => {
     let r = fsRealPath(src)
     let k = r === null ? path.resolve(src) : r
-    return process.platform === 'win32' ? k.toLowerCase() : k
+    return process.platform === 'win32' ? foldFileName(k) : k
 }
 
 

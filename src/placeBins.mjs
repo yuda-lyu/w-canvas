@@ -1,10 +1,10 @@
 import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
-import delay from 'wsemi/src/delay.mjs'
 import genErr from 'wsemi/src/genErr.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import isPidAlive from 'wsemi/src/isPidAlive.mjs'
+import pmRetry from 'wsemi/src/pmRetry.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import getDiagBriefErr from 'wsemi/src/getDiagBriefErr.mjs'
 import fsGetFileHash from 'wsemi/src/fsGetFileHash.mjs'
@@ -138,18 +138,12 @@ let canRead = async (fp) => {
 
 
 //retryBusy, 執行fun, 被占用類錯誤(Windows下防毒掃描新檔時亦有)重試(第n次失敗後等待delayMs乘n毫秒), 其他錯誤與逾次數者丟出最後一次錯誤
-let retryBusy = async (fun, attempts, delayMs) => {
-    for (let i = 1; ; i++) {
-        try {
-            return await fun()
-        }
-        catch (err) {
-            if (!codesBusy.includes(err.code) || i >= attempts) {
-                throw err
-            }
-            await delay(delayMs * i)
-        }
-    }
+let retryBusy = (fun, attempts, delayMs) => {
+    return pmRetry(fun, {
+        maxAttempts: attempts,
+        delayMs: (n) => delayMs * n,
+        shouldRetry: (r) => r.status === 'rejected' && codesBusy.includes(r.reason?.code),
+    })
 }
 
 
@@ -168,8 +162,16 @@ let removeTemp = async (tmp, trace) => {
 }
 
 
-//sweepTemps, 清掉以前留下之暫存檔: 只限目標檔所在資料夾內, 檔名為「清單之檔名加本套件之暫存檔後綴」之一般檔案, 且為本行程記為殘留者或其行程已不存在者
-//仍在執行之行程所有者可能正在寫入, 不動; 列不出資料夾(尚未建立等)或刪不掉者不影響放置
+//pidMax, 行程編號之上限(wsemi isPidAlive之有效範圍為1至此值)
+let pidMax = 2147483647
+
+
+//isPidGone, 暫存檔名內之行程編號(reTemp所取, 為正整數之文字)所指之行程是否確已不存在; 超過上限者不是行程編號, 無從判斷, 不視為已不存在(isPidAlive對無效值回false, 不可據以刪除)
+let isPidGone = (pid) => Number(pid) <= pidMax && !isPidAlive(pid)
+
+
+//sweepTemps, 清掉以前留下之暫存檔: 只限目標檔所在資料夾內, 檔名為「清單之檔名加本套件之暫存檔後綴」之一般檔案, 且為本行程記為殘留者或其行程已不存在者(isPidGone)
+//仍在執行之行程所有者可能正在寫入, 不動; 行程編號無效者無從判斷, 亦不動; 列不出資料夾(尚未建立等)或刪不掉者不影響放置
 //列出者另移除kept內屬該資料夾而已不在列表者(由他人清掉): 留著則其後同名之檔會被當成殘留; 列不出者無從得知, 不動
 let sweepTemps = async (files, dirTarget) => {
     let names = new Map()
@@ -195,7 +197,7 @@ let sweepTemps = async (files, dirTarget) => {
                 continue
             }
             let fp = path.join(fd, ent.name)
-            if (kept.has(fp) || !isPidAlive(m[2])) {
+            if (kept.has(fp) || isPidGone(m[2])) {
                 await fs.promises.rm(fp, { force: true }).then(() => kept.delete(fp), () => {})
             }
         }
@@ -263,7 +265,7 @@ let placeOne = async (f, dirTarget, attempts, delayMs, trace) => {
         if (step !== 'folder') { //資料夾建不出來時尚未建立暫存檔
             await removeTemp(tmp, trace)
         }
-        if (err.code === 'E_HASH_MISMATCH') {
+        if (err?.code === 'E_HASH_MISMATCH') {
             throw err
         }
 
@@ -279,7 +281,7 @@ let placeOne = async (f, dirTarget, attempts, delayMs, trace) => {
 
         //只有更名被拒且目標為既有之檔案(非資料夾)者才是目標被占用
         let st = await statOf(to)
-        if (step === 'rename' && codesBusy.includes(err.code) && st !== null && !st.isDirectory()) {
+        if (step === 'rename' && codesBusy.includes(err?.code) && st !== null && !st.isDirectory()) {
             //訊息只有組內相對路徑、錯誤碼(codesBusy之固定詞彙)、原因與處置, 不帶目標路徑與sha256(V20); 目標路徑在target、期望值在expected, cause為不含路徑之固定詞彙
             throw genErr('E_BIN_LOCKED', `w-canvas: cannot replace ${f.path} (${err.code}): the file differs from the expected one but it is in use or protected. On Windows a loaded DLL cannot be replaced, which happens when an older canvas.node is still loaded by another process (for example a node service or pm2 app that has not restarted since the w-canvas version changed). Stop every process that has loaded canvas, then retry. If the file is read-only, make it writable.`, { step: 'place', file: f.path, target: to, expected: { sha256: f.sha256, size: f.size }, cause: getDiagBriefErr(err, { format: 'error' }) })
         }

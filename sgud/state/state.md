@@ -6,7 +6,7 @@
 
 ## 取得並載入 node-canvas `WCanvas`
 
-- 現況: 已實作並發布(僅 win32-x64;最近一次行為變更晚於 1.0.73,見下 2027-01-01 筆):`src/WCanvas.mjs`(預設匯出 `WCanvas(opt)`,掛 `WCanvas.ensureBins`)、`src/ensureBins.mjs`(轉呼叫 wsemi `fsEnsureBins`,tgz 檔案組)、`src/checkOpt.mjs`(兩入口共用之 opt 判定)、`src/toAbsPath.mjs`(相對路徑於呼叫當下轉絕對)、`src/placeBins.mjs`(把清單所載之全部成員〔現為 46 檔〕放進 canvas 套件之 `build/Release`)、`bin/manifest.json`(官方預建檔 `canvas-v3.2.5-napi-v7-win32-x64.tar.gz`,46 成員:`canvas.node` 與 45 個 dll;版本與檔數以清單為準,2026-12-17 起)、`toolg/genBinManifest.mjs`(產生清單並以 GitHub release API digest 核對)、`toolg/gDistRollup.mjs`(UMD;標準寫法 `'./src'`、`'./dist'` 相對 cwd,依 dspec〈自有套件之發布與建置腳本〉,2026-11-02 起)、`g.mjs`(範例)、README.
+- 現況: 已實作並發布(僅 win32-x64;最近一次行為變更晚於 1.0.74,見下 2027-01-02 筆):`src/WCanvas.mjs`(預設匯出 `WCanvas(opt)`,掛 `WCanvas.ensureBins`)、`src/ensureBins.mjs`(轉呼叫 wsemi `fsEnsureBins`,tgz 檔案組)、`src/checkOpt.mjs`(兩入口共用之 opt 判定)、`src/placeBins.mjs`(把清單所載之全部成員〔現為 46 檔〕放進 canvas 套件之 `build/Release`)、`bin/manifest.json`(官方預建檔 `canvas-v3.2.5-napi-v7-win32-x64.tar.gz`,46 成員:`canvas.node` 與 45 個 dll;版本與檔數以清單為準,2026-12-17 起)、`toolg/genBinManifest.mjs`(產生清單並以 GitHub release API digest 核對)、`toolg/gDistRollup.mjs`(UMD;標準寫法 `'./src'`、`'./dist'` 相對 cwd,依 dspec〈自有套件之發布與建置腳本〉,2026-11-02 起)、`g.mjs`(範例)、README.
 - `canvas` 列於 `optionalDependencies`(2026-12-31,晚於 1.0.72;R-CANVAS-VER-01 規則 3):安裝腳本失敗時安裝仍成功,用到才 `E_CANVAS_MISSING`.npm 之行為以容器內 npm 11.21 驗:必要相依之安裝腳本失敗者離開碼 1、沒有裝上任何套件;可略過者離開碼 0、只缺該套件,其後 `npm i --ignore-scripts` 補上.
 - 規則: `sgud/rule/rulebook.md`、`rulebook_place.md`、`rulebook_api.md` R-BIN-EXE-01、R-CANVAS-PLACE-01、R-CANVAS-API-01、R-CANVAS-VER-01.
 - 測試: `test/unit-binManifest.test.mjs`(清單、套件設定、README、忽略規則、`npm pack --dry-run`、src 無自寫下載)、`test/unit-WCanvas.test.mjs`(假組與假 canvas:opt K3、平台分支、放置與修補、版本、離線、鏡像壓縮檔、`placeBins` 各錯誤)、`test/unit-dist.test.mjs`(以副本並指定 cwd 執行 `toolg/gDistRollup.mjs`,驗建出之 dist:產物存在、匯出、external 之 `require`/`define`/全域三分支,與裝在專案內之使用)、`test/api-WCanvas.test.mjs`(真實官方資產,連網一次:首次下載、第二次快取、離線與鏡像、鏡像竄改、3 行程同時首次 ×3 輪、快取竄改、build/Release 竄改、真實 E_BIN_LOCKED、預取、UMD 配真 canvas、預設快取位置).指令 `npm test`(mocha --parallel;2026-12-29 起 unit 3 檔共 116 案,另 `api-WCanvas` 12 案須連網).
@@ -36,7 +36,12 @@
   - 入口: 相對之 `cacheDir`、`mirror`、`W_BIN_CACHE`、`W_BIN_MIRROR` 與其餘環境變數於呼叫當下取定(R-CANVAS-API-01 之 6d);`src/readCacheDir.mjs` 已移除(6b).
   - 放置: 讀不到暫存檔之大小者為 `E_COPY`(R-CANVAS-PLACE-01 之 3b);`kept` 隨實際列表更新(7).
   - 文件: `fetch` 之 `body` 為 `null` 者、無效而警告之鍵為四鍵.
-  - 測試: 增 `unit-callTime`(以子行程於呼叫後切換工作目錄或改環境變數)16 案、`unit-toAbsPath` 3 案,`unit-WCanvas` 增 3 案.
+  - 測試: 增 `unit-callTime`(以子行程於呼叫後切換工作目錄或改環境變數)16 案,`unit-WCanvas` 增 3 案.
   - 驗證: 全套 155 passing、0 failing(含自官方網址下載之 `api-WCanvas` 12 案,以 `src` 執行);對改前之 `src` 有 14 案紅;逐項改回 11 項皆轉紅;`ensureBins` 新舊對拍 63 種 `opt` 0 處不同;機械變異 109 項,殺 108、等價 1.
+- 無效行程編號之暫存檔、改用共用函數(2027-01-02,晚於 1.0.74;外顯變化見 README〈Breaking changes〉「晚於 1.0.74」):
+  - 放置: 暫存檔名之行程編號不在 1 至 2147483647 者不刪(`isPidGone`,R-CANVAS-PLACE-01);占用類錯誤之重試改用 wsemi `pmRetry`(重試次數、等待與可重試之錯誤碼不變),更名以 `null`、`undefined` 拒絕者亦為 `E_COPY`.
+  - 入口: 快取資料夾之比對於 Windows 以 `foldFileName` 折疊;相對路徑定案改用 `fsGetAbsPath`(R-CANVAS-API-01 之 6d),移除 `src/toAbsPath.mjs` 與只驗它之測試.
+  - 錯誤碼之允許集合隨 wsemi 1.9.136 起擴大(`ESTALE`、`ERR_DLOPEN_DISABLED` 等 10 碼,R-CANVAS-API-01 之 5a):只改測試之期望與 README,未改 `src`.
+  - 驗證: 全部 `unit-*` 141 passing;擴充之 2 案(清除暫存檔、同一快取資料夾)對改前之 `src` 為紅;機械變異 61 項殺 60,存活 1 項為等價;eslint 0.`api-WCanvas`(須連網下載)本輪未跑.
 - 待辦: 再升 `canvas` 時依 R-CANVAS-VER-01 一起改.
 - 已知缺口: 見規則帳本各條〈已知限制〉(只有 win32-x64;換版時舊 canvas.node 被載入則 `E_BIN_LOCKED`;行程被殺所遺留之 `*.tmp` 於下次呼叫時清除;快取資料夾絕對路徑逾 210 字元時首次取得會失敗,見回饋 #19).

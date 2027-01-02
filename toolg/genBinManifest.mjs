@@ -2,14 +2,18 @@
 //用法: node toolg/genBinManifest.mjs [--fp <本機已下載之官方預建檔>]
 //      未給--fp時自url下載至./tmp/genBinManifest/(15MB), 下載後須符合GitHub release API公告之asset digest(規格M3), 取不到公告時於清單note載明「首次下載自算」
 //流程(規格U3): 升canvas版本時, 同時改package.json之optionalDependencies.canvas(確切版本)並重跑本工具 → 跑測試(含unit-binManifest) → 發布新版(預建檔須與canvas之JS同版)
+//連線中斷(連不上, 或讀本體途中被切斷)時自動重試(至多3次, 經wsemi pmRetry), 仍失敗即中止並於訊息帶錯誤碼; HTTP錯誤狀態不重試
+//外部程式(解壓)非同步執行: 同步執行會停住事件迴圈, 期間已被對方關閉之連線無從得知, 下一個請求沿用它即失敗
 //壓縮檔之成員以Windows內建tar.exe(System32, bsdtar)解至./tmp/genBinManifest/計算(Git Bash之tar為GNU tar, 不支援zip), 結束時刪除
 import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
 import { Readable } from 'stream'
 import { pipeline } from 'stream/promises'
-import { execFileSync } from 'child_process'
+import { execFile } from 'child_process'
+import { promisify } from 'util'
 import fsGetBinManifestEntry from 'wsemi/src/fsGetBinManifestEntry.mjs'
+import pmRetry from 'wsemi/src/pmRetry.mjs'
 
 
 //---- 本套件之設定(只改這段) ----
@@ -75,7 +79,7 @@ let walk = (fd) => {
 let fdWork = path.resolve('./tmp/genBinManifest')
 //untar, 以System32之tar.exe把壓縮檔解至暫存夾, 回傳成員所在資料夾fdX; tar之參數一律為暫存夾內之相對路徑(工作目錄設為暫存夾)
 let tarExe = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'bsdtar'
-let untar = (fpArchive) => {
+let untar = async (fpArchive) => {
     let fd = path.join(fdWork, 'x')
     fs.rmSync(fd, { recursive: true, force: true })
     fs.mkdirSync(fd, { recursive: true })
@@ -83,17 +87,31 @@ let untar = (fpArchive) => {
     if (path.dirname(fpArchive) !== fdWork) {
         fs.copyFileSync(fpArchive, path.join(fdWork, path.basename(fpArchive)))
     }
-    execFileSync(tarExe, ['-x', '-f', rel, '-C', '.'], { cwd: fd, windowsHide: true })
+    await promisify(execFile)(tarExe, ['-x', '-f', rel, '-C', '.'], { cwd: fd, windowsHide: true })
     return fd
 }
+//isNetErr, 是否為連線失敗: 連不上(fetch failed)與讀本體途中中斷(terminated)皆為TypeError且cause帶錯誤碼
+let isNetErr = (err) => err instanceof TypeError && typeof err.cause?.code === 'string'
+//request, 執行一次完整之請求(含讀完本體), 連線失敗時整個重來
+let request = async (fn) => {
+    try {
+        return await pmRetry(fn, { maxAttempts: 3, shouldRetry: (r) => r.status === 'rejected' && isNetErr(r.reason) })
+    }
+    catch (err) {
+        if (isNetErr(err)) {
+            throw new Error(`connection failed after 3 attempts: ${err.cause.code}`, { cause: err })
+        }
+        throw err
+    }
+}
 //download, 自url下載至暫存夾(本工具之下載, 非執行期; 套件執行期之下載一律經wsemi之fsEnsureBins)
-let download = async (url, fp) => {
+let download = (url, fp) => request(async () => {
     let res = await fetch(url)
     if (!res.ok) {
         throw new Error(`download failed: ${res.status} ${url}`)
     }
     await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(fp))
-}
+})
 //sha256Of
 let sha256Of = async (fp) => {
     let h = crypto.createHash('sha256')
@@ -104,22 +122,17 @@ let sha256Of = async (fp) => {
     }
     return { sha256: h.digest('hex'), size }
 }
-//digestOf, GitHub release API公告之asset digest(規格M3), 取不到回傳null
-let digestOf = async (tag, asset) => {
-    try {
-        let res = await fetch(`https://api.github.com/repos/Automattic/node-canvas/releases/tags/${tag}`, { headers: { 'Accept': 'application/vnd.github+json' } })
-        if (!res.ok) {
-            return null
-        }
-        let j = await res.json()
-        let a = (j.assets || []).find((v) => v.name === asset)
-        let m = a && /^sha256:([0-9a-f]{64})$/.exec(String(a.digest || ''))
-        return m ? { sha256: m[1], size: a.size } : null
-    }
-    catch (err) {
+//digestOf, GitHub release API公告之asset digest(規格M3), 未公告或HTTP錯誤狀態回傳null; 連線失敗則中止, 不當成未公告
+let digestOf = (tag, asset) => request(async () => {
+    let res = await fetch(`https://api.github.com/repos/Automattic/node-canvas/releases/tags/${tag}`, { headers: { 'Accept': 'application/vnd.github+json' } })
+    if (!res.ok) {
         return null
     }
-}
+    let j = await res.json()
+    let a = (j.assets || []).find((v) => v.name === asset)
+    let m = a && /^sha256:([0-9a-f]{64})$/.exec(String(a.digest || ''))
+    return m ? { sha256: m[1], size: a.size } : null
+})
 
 let bundleList = []
 
@@ -151,7 +164,7 @@ try {
         }
 
         //成員(include過濾)
-        let fdX = untar(fp)
+        let fdX = await untar(fp)
         let files = []
         for (let rel of walk(fdX)) {
             if (!b.include(rel)) {

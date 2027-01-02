@@ -28,3 +28,4 @@
 | 2027-01-01 | 自有套件 | w-canvas(承接 #17) | #17 之處置完成:`src/readCacheDir.mjs` 已移除,純空白之 `cacheDir` 由 wsemi `fsEnsureBins` 拒收;無待辦 | `src/ensureBins.mjs`;`test/unit-WCanvas.test.mjs` 之純空白案 |
 | 2027-01-01 | 自有套件 | w-canvas(承接 #18) | #18 wsemi 已採用:`debug: true` 時 `maxAttempts`、`retryDelayMs` 無效亦警告,與 `stallMs`、`totalMs` 一致;文件與測試已改為四鍵;無待辦 | 四鍵皆給無效值實跑,警告四則(wsemi 1.9.135) |
 | 2027-01-01 | 自有套件 | wsemi(提案:路徑於呼叫當下定案之函數) | #21 建議提供「完整路徑原樣交回、Windows 之其餘者以 `path.resolve`、其他平台只接工作目錄而不消去 `..`、取不到工作目錄者交回原字串」之函數:收路徑之函數須於檢測後、任何等待前轉絕對,現由各套件各寫一份同內容之 `toAbsPath` | 本套件 `src/toAbsPath.mjs`;w-orm-lowdb、w-sysstate 各有一份 |
+| 2027-01-02 | 自有套件 | w-canvas(承接 #21) | #21 wsemi 1.9.136 起已提供 `fsGetAbsPath`,本套件改用之並移除 `src/toAbsPath.mjs`;無待辦 | R-CANVAS-API-01 之 6d;`test/unit-callTime.test.mjs` |

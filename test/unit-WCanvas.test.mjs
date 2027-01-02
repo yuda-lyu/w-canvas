@@ -18,7 +18,7 @@ import placeBins from '../src/placeBins.mjs'
 describe(`WCanvas (fake bundle)`, function() {
     this.timeout(180000)
 
-    let port = 8981
+    let port = 0 //由系統配發(before內取得), 同機並行時不互撞
     let fdt = path.resolve('./test/_tmp/unit-WCanvas')
     let fb = null
     let server = null
@@ -69,8 +69,9 @@ describe(`WCanvas (fake bundle)`, function() {
         })
         await new Promise((resolve, reject) => {
             server.once('error', reject)
-            server.listen(port, '127.0.0.1', resolve)
+            server.listen(0, '127.0.0.1', resolve)
         })
+        port = server.address().port
         globalThis.fetch = fetchGate
     })
 
@@ -1484,7 +1485,8 @@ describe(`WCanvas (fake bundle)`, function() {
                 { tag: 'messageNotString', src: `throw { message: 5 }`, code: 'error', detail: () => '5', evCode: null, cause: ['operation failed', undefined] },
                 { tag: 'plainObject', src: `throw {}`, code: 'error', detail: () => '{}', evCode: null, cause: ['operation failed', undefined] },
                 { tag: 'moduleNotFound', src: `let e = new Error('cannot find x'); e.code = 'MODULE_NOT_FOUND'; throw e`, code: 'MODULE_NOT_FOUND', detail: () => 'cannot find x', evCode: 'MODULE_NOT_FOUND', cause: ['operation failed (code MODULE_NOT_FOUND)', 'MODULE_NOT_FOUND'] },
-                { tag: 'codeOutsideAllowedSet', src: `let e = new Error('addons disabled'); e.code = 'ERR_DLOPEN_DISABLED'; throw e`, code: 'error', detail: () => 'addons disabled', evCode: 'ERR_DLOPEN_DISABLED', cause: ['operation failed', undefined] }, //getDiagBriefErr之允許集合外之碼(原為英數底線即放行): 訊息與cause不帶碼, 事件欄位與detail不變
+                { tag: 'addonsDisabled', src: `let e = new Error('addons disabled'); e.code = 'ERR_DLOPEN_DISABLED'; throw e`, code: 'ERR_DLOPEN_DISABLED', detail: () => 'addons disabled', evCode: 'ERR_DLOPEN_DISABLED', cause: ['operation failed (code ERR_DLOPEN_DISABLED)', 'ERR_DLOPEN_DISABLED'] },
+                { tag: 'codeOutsideAllowedSet', src: `let e = new Error('odd load failure'); e.code = 'ERR_WEIRD'; throw e`, code: 'error', detail: () => 'odd load failure', evCode: 'ERR_WEIRD', cause: ['operation failed', undefined] }, //getDiagBriefErr之允許集合外之碼(原為英數底線即放行): 訊息與cause不帶碼, 事件欄位與detail不變
                 { tag: 'codeAsGetter', src: `let e = new Error('getter code'); Object.defineProperty(e, 'code', { get() { return 'EPERM' } }); throw e`, code: 'error', detail: () => 'getter code', evCode: 'EPERM', cause: ['operation failed', undefined] }, //存取器之code不執行(原讀取)
             ]
             for (let c of cases) {
@@ -1865,6 +1867,7 @@ describe(`WCanvas (fake bundle)`, function() {
                 cases.push({ tag: 'case', names: ['c1', 'C1'] })
                 cases.push({ tag: 'gone', names: ['c1', 'C1'], gone: true }) //快取夾已被移除者, 其段之大小寫依所給之寫法
                 cases.push({ tag: 'denied', names: ['c1', 'C1'], denied: true }) //取不到實際位置者以絕對路徑比對
+                cases.push({ tag: 'sigma', names: ['ΑΣ', 'ασ'], gone: true }) //字尾為希臘字母Σ者: 於Windows為同一資料夾
             }
             for (let c of cases) {
                 let r = await joinRun(`joinAlias-${c.tag}`, c.names.map((cache) => ({ cache, fail: true, gone: c.gone, denied: c.denied })), c.prepare)
@@ -2284,10 +2287,10 @@ describe(`WCanvas (fake bundle)`, function() {
         })
 
         //E_COPY之碼(經wsemi之getDiagBriefErr之允許集合, 單一來源同fsEnsureBins): 檔案系統類之常見碼入訊息與cause; 集合外者(原為英數底線即放行)訊息為error、cause不帶碼
-        //逐碼盤點見修正報告: 本套件放置步驟會遇之fs碼(ENOENT、EPERM、EBUSY、EACCES、EEXIST、EIO、ENOSPC、EMFILE、EROFS、EISDIR、ENOTDIR、ENAMETOOLONG、EXDEV等)皆在集合內; wsemi 1.9.128起集合含Node之全部系統錯誤名(UNKNOWN、EOF、ENXIO、EOVERFLOW)與wsemi自己之固定代碼(如E_ARG); 集合外者為ESTALE、ENETRESET、EDQUOT與本套件自己之E_*(後者不會經此路徑)
+        //逐碼盤點見修正報告: 本套件放置步驟會遇之fs碼(ENOENT、EPERM、EBUSY、EACCES、EEXIST、EIO、ENOSPC、EMFILE、EROFS、EISDIR、ENOTDIR、ENAMETOOLONG、EXDEV等)皆在集合內; wsemi 1.9.128起集合含Node之全部系統錯誤名(UNKNOWN、EOF、ENXIO、EOVERFLOW)與wsemi自己之固定代碼(如E_ARG), 1.9.136起另含ESTALE、ENETRESET、EDQUOT; 集合外者為自訂之代碼與本套件自己之E_*(後者不會經此路徑)
         it(`should word the E_COPY message and the cause with the code for the file-system codes of the allowed set, and with error and no code for a code outside it`, async function() {
-            let inSet = ['ENOENT', 'EPERM', 'EBUSY', 'EACCES', 'EEXIST', 'EIO', 'ENOSPC', 'EMFILE', 'ENFILE', 'EROFS', 'EISDIR', 'ENOTDIR', 'ENAMETOOLONG', 'EXDEV', 'ELOOP', 'ENOTEMPTY', 'ETXTBSY', 'EINVAL', 'ENOMEM', 'UNKNOWN', 'EOF', 'ENXIO', 'EOVERFLOW', 'E_ARG']
-            let outSet = ['ESTALE', 'ENETRESET', 'EDQUOT', 'E_COPY', 'E_BIN_LOCKED', 'EWEIRD']
+            let inSet = ['ENOENT', 'EPERM', 'EBUSY', 'EACCES', 'EEXIST', 'EIO', 'ENOSPC', 'EMFILE', 'ENFILE', 'EROFS', 'EISDIR', 'ENOTDIR', 'ENAMETOOLONG', 'EXDEV', 'ELOOP', 'ENOTEMPTY', 'ETXTBSY', 'EINVAL', 'ENOMEM', 'UNKNOWN', 'EOF', 'ENXIO', 'EOVERFLOW', 'ESTALE', 'ENETRESET', 'EDQUOT', 'E_ARG']
+            let outSet = ['E_COPY', 'E_BIN_LOCKED', 'EWEIRD']
             for (let c of [...inSet, ...outSet]) {
                 let m = mk(`copyCode-${c}`)
                 let copyOrig = fs.promises.copyFile
@@ -2630,6 +2633,28 @@ describe(`WCanvas (fake bundle)`, function() {
                 assert.strict.deepStrictEqual(leaksOf(err.message), [], `${code}: ${err.message}`)
                 assert.strict.equal(fs.readFileSync(fpDll, 'utf8'), 'old-version', code)
                 assert.strict.equal(fs.readdirSync(m.fdRelease).some((n) => n.endsWith('.tmp')), false, code)
+            }
+        })
+
+        //更名以null、undefined或一般字串拒絕者(不是錯誤物件): 不重試, 仍為帶code之E_COPY, 不留暫存檔
+        it(`should reject E_COPY without retrying, and leave no temp file, when the rename is rejected with a value that is not an error`, async function() {
+            for (let v of [null, undefined, 'EBUSY']) {
+                let m = mk('renameValue')
+                let n = 0
+                let orig = fs.promises.rename
+                fs.promises.rename = async () => {
+                    n++
+                    throw v
+                }
+                let err = null
+                try {
+                    err = await catchErr(() => placeBins(m.files, m.fdTar, { delayMs: 0 }))
+                }
+                finally {
+                    fs.promises.rename = orig
+                }
+                assert.strict.deepStrictEqual([err && err.code, err && err.step, n], ['E_COPY', 'place', 1], String(v))
+                assert.strict.deepStrictEqual(fs.readdirSync(m.fdRelease), [], String(v))
             }
         })
 
@@ -3199,7 +3224,8 @@ describe(`WCanvas (fake bundle)`, function() {
             let gone = 987654320
             let live = 987654324
             let killOrig = process.kill
-            let removed = [`liba-1.dll.${gone}-0123abcd.tmp`, `canvas.node.${gone}-ffffffff.tmp`]
+            let pidMax = 2147483647 //行程編號之上限, 仍為有效
+            let removed = [`liba-1.dll.${gone}-0123abcd.tmp`, `canvas.node.${gone}-ffffffff.tmp`, `liba-1.dll.${pidMax}-0123abcd.tmp`]
             let kept = [
                 `liba-1.dll.${live}-0123abcd.tmp`, //行程仍在
                 `liba-1.dll.${process.pid}-0123abcd.tmp`, //本行程而非本模組記為殘留者(可能為進行中)
@@ -3209,7 +3235,10 @@ describe(`WCanvas (fake bundle)`, function() {
                 `liba-1.dll.${gone}-0123ABCE.tmp`, //大寫(數字與應清除者不同: Windows之檔名不分大小寫, 同字母即為同一檔)
                 `liba-1.dll.${gone}-0123abcd.tmp.bak`,
                 `x-liba-1.dll.${gone}-0123abcd.tmp`,
-                `liba-1.dll.0-0123abcd.tmp`, //無效之行程編號
+                `liba-1.dll.0-0123abcd.tmp`, //無效之行程編號: 0、非整數、超過上限(2147483647), 無從判斷其行程是否存在
+                `liba-1.dll.1.5-0123abcd.tmp`,
+                `liba-1.dll.2147483648-0123abcd.tmp`,
+                `liba-1.dll.9999999999-0123abcd.tmp`,
                 `liba-1.dll.tmp`,
                 `readme.txt`,
             ]
@@ -3219,7 +3248,7 @@ describe(`WCanvas (fake bundle)`, function() {
             fs.mkdirSync(path.join(m.fdRelease, `libb-2.dll.${gone}-0123abcd.tmp`)) //同名樣式之資料夾: 不動
             process.kill = (pid, sig) => {
                 assert.strict.equal(sig, 0) //只探測
-                if (pid === gone) {
+                if (pid === gone || pid === pidMax) {
                     throw errOf('ESRCH')
                 }
                 return true

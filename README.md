@@ -150,6 +150,12 @@ fs.writeFileSync('./demo.png', canvas.toBuffer('image/png'))
 
 ## Breaking changes
 
+晚於 1.0.74:
+
+- 清除以前留下之暫存檔時,檔名內之行程編號不是 1 至 2147483647 之整數者不刪除(無從判斷其行程是否仍在)。本套件所建之暫存檔皆為有效之行程編號,不受影響;自行放置這類名稱之檔者須自行刪除。
+- 等候同一次放置者之快取資料夾是否與進行者相同,Windows 之不分大小寫涵蓋字尾為希臘字母 `Σ` 之名稱。使用端不需修改。
+- `E_COPY`、`E_BIN_LOCKED`、`E_CANVAS_LOAD` 之訊息與 `cause` 之錯誤碼,其允許集合隨 wsemi 1.9.136 起之 `getDiagBriefErr` 擴大:`ESTALE`、`ENETRESET`、`EDQUOT`、`ERR_REQUIRE_ESM`、`ERR_DLOPEN_DISABLED`、`ERR_FS_EISDIR`、`ERR_UNKNOWN_BUILTIN_MODULE`、`ERR_REQUIRE_CYCLE_MODULE`、`ERR_INTERNAL_ASSERTION`、`ERR_WORKER_INIT_FAILED` 自此顯示於括號內,`cause` 帶該 `code`;原為 `error` 與不帶 `code`。比對訊息全文者改看 `err.code` 與 `err.cause.code`。
+
 晚於 1.0.73:
 
 - `WCanvas(opt)` 之設定改於呼叫當下取定,與 `WCanvas.ensureBins(opt)` 相同。原於呼叫返回之後才讀取工作目錄與環境變數(`W_BIN_CACHE`、`W_BIN_MIRROR`、`W_BIN_OFFLINE`):呼叫後立即切換工作目錄或改變環境變數者,會改用改變後之位置,或在離線設定被移除後連網。使用端不需修改;刻意於呼叫之後才設環境變數者,改為先設好再呼叫。
